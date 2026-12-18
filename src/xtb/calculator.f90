@@ -35,7 +35,7 @@ module xtb_xtb_calculator
    use xtb_fixparam
    use xtb_scanparam
    use xtb_sphereparam
-   use xtb_scf, only : scf
+   use xtb_scf, only : scf, reject_native_periodic_gfn
    use xtb_peeq, only : peeq
    use xtb_embedding, only : read_pcem
    use xtb_metadynamic
@@ -53,7 +53,7 @@ module xtb_xtb_calculator
 
    private
 
-   public :: TxTBCalculator, newXTBCalculator, newWavefunction
+   public :: TxTBCalculator, newXTBCalculator, newWavefunction, newGuessCharges
 
 
    !> Calculator interface for xTB based methods
@@ -113,6 +113,13 @@ subroutine newXTBCalculator(env, mol, calc, fname, method, accuracy)
    logical :: exist, okbas
    logical :: exitRun
 
+   if (present(method)) then
+      if (mol%npbc > 0 .and. (method == 1 .or. method == 2)) then
+         call reject_native_periodic_gfn(env, source)
+         return
+      end if
+   end if
+
    if (present(fname)) then
       filename = fname
    else
@@ -164,6 +171,11 @@ subroutine newXTBCalculator(env, mol, calc, fname, method, accuracy)
          call env%error("Requested method does not match loaded method", source)
          return
       end if
+   end if
+
+   if (mol%npbc > 0 .and. (calc%xtbData%level == 1 .or. calc%xtbData%level == 2)) then
+      call reject_native_periodic_gfn(env, source)
+      return
    end if
 
    call env%check(exitRun)
@@ -252,6 +264,10 @@ subroutine singlepoint(self, env, mol, chk, printlevel, restart, &
    !  actual calculation
    select case(self%xtbData%level)
    case(1, 2)
+      if (mol%npbc > 0) then
+         call reject_native_periodic_gfn(env, source)
+         return
+      end if
       if (allocated(self%solvation)) then
          call newSolvationModel(self%solvation, env, solvation, mol%at)
       end if
@@ -329,8 +345,13 @@ subroutine singlepoint(self, env, mol, chk, printlevel, restart, &
       if (.not.set%silent) then
          if (set%verbose) then
             write(env%unit,'(9x,"::",49("."),"::")')
-            write(env%unit,outfmt) "HOMO orbital eigv.", chk%wfn%emo(chk%wfn%ihomo),  "eV   "
-            write(env%unit,outfmt) "LUMO orbital eigv.", chk%wfn%emo(chk%wfn%ihomo+1),"eV   "
+            ! HOMO or LUMO might not exist for systems without occupied or virtual orbitals
+            if (chk%wfn%ihomo > 0) then
+               write(env%unit,outfmt) "HOMO orbital eigv.", chk%wfn%emo(chk%wfn%ihomo),  "eV   "
+            end if
+            if (chk%wfn%ihomo < size(chk%wfn%emo)) then
+               write(env%unit,outfmt) "LUMO orbital eigv.", chk%wfn%emo(chk%wfn%ihomo+1),"eV   "
+            end if
          endif
          write(env%unit,'(9x,"::",49("."),"::")')
          if (self%xtbData%level.eq.2) call print_gfn2_results(env%unit,results,set%verbose,allocated(self%solvation))
@@ -432,8 +453,6 @@ end subroutine writeInfo
 subroutine newWavefunction(env, mol, calc, chk)
    
    implicit none
-   character(len=*), parameter :: source = 'xtb_calculator_newWavefunction'
-      !! Name of error producer routine
    type(TEnvironment), intent(inout) :: env
       !! Calculation environment to handle I/O stream and error log
    type(TRestart), intent(inout) :: chk
@@ -442,50 +461,12 @@ subroutine newWavefunction(env, mol, calc, chk)
       !! Instance of xTB Calculator
    type(TMolecule), intent(in) :: mol
       !! Molecular structure data
-   real(wp), allocatable :: cn(:)
-      !! Coordination number
-   type(chrg_parameter) :: chrgeq
-      !! guess charges(gasteiger/goedecker/sad) 
-   logical :: exitRun
-      !! if it is recommended to terminate the run 
 
    associate(wfn => chk%wfn)
-      allocate(cn(mol%n))
       call wfn%allocate(mol%n,calc%basis%nshell,calc%basis%nao)
       
       !> find partial charges
-      if (mol%npbc > 0) then
-         !! if periodic
-         wfn%q = mol%chrg/real(mol%n,wp)
-            !! evenly distribute charge with the equal partial charges 
-      else
-         if (set%guess_charges.eq.p_guess_gasteiger) then
-            call iniqcn(mol%n,mol%at,mol%z,mol%xyz,nint(mol%chrg),1.0_wp, &
-               & wfn%q,cn,calc%xtbData%level,.true.)
-         else if (set%guess_charges.eq.p_guess_goedecker) then
-            !! default
-            
-            call new_charge_model_2019(chrgeq,mol%n,mol%at)
-               !! to get parametrized values for q (en,gam,kappa,alpha)
-
-            call ncoord_erf(mol%n,mol%at,mol%xyz,cn)
-               !! to obtain CN
-               !! (49) Extended Tight-Binding Quantum Chemistry Mehods 2020
-            
-            call eeq_chrgeq(mol,env,chrgeq,cn,wfn%q)
-               !! to obtain partial charges q
-               !! (47) Extended Tight-Binding Quantum Chemistry Mehods 2020
-
-            call env%check(exitRun)
-               !! to check status of environment
-            if (exitRun) then
-               call env%rescue("EEQ guess failed, falling back to SAD guess", source)
-               wfn%q = mol%chrg/real(mol%n,wp)
-            end if
-         else
-            wfn%q = mol%chrg/real(mol%n,wp)
-         end if
-      end if
+      call newGuessCharges(env, mol, calc%xtbData%level, wfn%q)
       
       !> find shell charges
       call iniqshell(calc%xtbData,mol%n,mol%at,mol%z,calc%basis%nshell, &
@@ -494,5 +475,66 @@ subroutine newWavefunction(env, mol, calc, chk)
    end associate
 
 end subroutine newWavefunction
+
+!---------------------------------------------
+! Guess atomic partial charges (EEQ by default)
+!---------------------------------------------
+subroutine newGuessCharges(env, mol, level, q)
+   
+   implicit none
+   character(len=*), parameter :: source = 'xtb_calculator_newGuessCharges'
+      !! Name of error producer routine
+   type(TEnvironment), intent(inout) :: env
+      !! Calculation environment to handle I/O stream and error log
+   type(TMolecule), intent(in) :: mol
+      !! Molecular structure data
+   integer, intent(in) :: level
+      !! GFN-xTB method, used for the Gasteiger guess
+   real(wp), intent(out) :: q(:)
+      !! Atomic partial charges
+   real(wp), allocatable :: cn(:)
+      !! Coordination number
+   type(chrg_parameter) :: chrgeq
+      !! guess charges(gasteiger/goedecker/sad) 
+   logical :: exitRun
+      !! if it is recommended to terminate the run 
+
+   allocate(cn(mol%n))
+
+   if (mol%npbc > 0) then
+      !! if periodic
+      q = mol%chrg/real(mol%n,wp)
+         !! evenly distribute charge with the equal partial charges 
+   else
+      if (set%guess_charges.eq.p_guess_gasteiger) then
+         call iniqcn(mol%n,mol%at,mol%z,mol%xyz,nint(mol%chrg),1.0_wp, &
+            & q,cn,level,.true.)
+      else if (set%guess_charges.eq.p_guess_goedecker) then
+         !! default
+         
+         call new_charge_model_2019(chrgeq,mol%n,mol%at)
+            !! to get parametrized values for q (en,gam,kappa,alpha)
+
+         call ncoord_erf(mol%n,mol%at,mol%xyz,cn)
+            !! to obtain CN
+            !! (49) Extended Tight-Binding Quantum Chemistry Mehods 2020
+         
+         call eeq_chrgeq(mol,env,chrgeq,cn,q)
+            !! to obtain partial charges q
+            !! (47) Extended Tight-Binding Quantum Chemistry Mehods 2020
+
+         call env%check(exitRun)
+            !! to check status of environment
+         if (exitRun) then
+            call env%rescue("EEQ guess failed, falling back to SAD guess", source)
+            q = mol%chrg/real(mol%n,wp)
+         end if
+      else
+         q = mol%chrg/real(mol%n,wp)
+      end if
+   end if
+
+end subroutine newGuessCharges
+
 
 end module xtb_xtb_calculator

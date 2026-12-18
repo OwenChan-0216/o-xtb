@@ -207,6 +207,10 @@ OPTIONS
     available solvents are all solvents that are available for alpb.
     Additionally, the dielectric constant can be set manually.
 
+*--cpcm, --pcm* 'SOLVENT/EPSILON'::
+    Select ddCPCM (*--cpcm*) or ddPCM (*--pcm*) with an ALPB solvent or a
+    dielectric constant. Both require *--tblite* built with ddX support.
+
 *--cosmo* 'SOLVENT/EPSILON'::
     domain decomposition conductor-like screening model (ddCOSMO)
     available solvents are all solvents that are available for alpb.
@@ -225,6 +229,9 @@ OPTIONS
     shifts molecule to center of mass and transforms cartesian coordinates
     into the coordinate system of the principle axis (not affected by
     `isotopes` file).
+
+*--quadrupole*::
+    requests quadrupole printout
 
 *--pop*::
     requests printout of Mulliken population analysis
@@ -1122,6 +1129,9 @@ GENERAL
 
 *--citation*::
      print citation and terminate
+
+*--silent, -s*::
+    suppress informational output
 
 *--license*::
      print license and terminate

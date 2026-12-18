@@ -139,7 +139,7 @@ subroutine help(iunit, topic, status, values_only)
    end type help_option
 
    !> Number of categories and of options of the page
-   integer, parameter :: n_cat = 17, n_opt = 228
+   integer, parameter :: n_cat = 17, n_opt = 231
    !> Legal values of every option with a constrained value set.  One named
    !> array per set, referenced by the `values=` argument of `add`, so a set
    !> lives in exactly one place: `--help <topic>` prints it as a uniform
@@ -1201,6 +1201,11 @@ subroutine help(iunit, topic, status, values_only)
       "    includes only the electrostatic solvation contribution (no SASA model),", &
       "    available solvents are all solvents that are available for alpb.", &
       "    Additionally, the dielectric constant can be set manually."])
+   call add("--cpcm, --pcm SOLVENT/EPSILON", "solvation", &
+      "ddCPCM or ddPCM solvation (tblite with ddX)", &
+      [character(len=160) :: &
+      "    Use --cpcm for ddCPCM or --pcm for ddPCM. Both require --tblite", &
+      "    with ddX support. Supply an ALPB solvent or dielectric constant."])
    call add("--cosmo SOLVENT/EPSILON", "solvation", &
       "ddCOSMO solvation", &
       [character(len=160) :: &
@@ -1227,6 +1232,9 @@ subroutine help(iunit, topic, status, values_only)
    call add("--stm", "analysis", &
       "STM image", &
       [character(len=160) :: "    calculate STM image"])
+   call add("--quadrupole", "analysis", &
+      "quadrupole printout", &
+      [character(len=160) :: "    requests quadrupole printout"])
    call add("--pop", "analysis", &
       "Mulliken population analysis", &
       [character(len=160) :: "    requests printout of Mulliken population analysis"])
@@ -1295,6 +1303,9 @@ subroutine help(iunit, topic, status, values_only)
    call add("--json", "output", &
       "write the xtbout.json file", &
       [character(len=160) :: "    write xtbout.json file"])
+   call add("--silent, -s", "output", &
+      "suppress informational output", &
+      [character(len=160) :: "    suppress informational output"])
    call add("--help-values", "output", &
       "machine-readable dump of the option value sets", &
       [character(len=160) :: &

@@ -31,15 +31,21 @@ subroutine collect_gfn2(testsuite)
    testsuite = [ &
       new_unittest("scc", test_gfn2_scc), &
       new_unittest("api", test_gfn2_api), &
+      new_unittest("rotation", test_gfn2_rotation), &
+      new_unittest("translation", test_gfn2_translation), &
       new_unittest("gbsa", test_gfn2gbsa_api), &
       new_unittest("salt", test_gfn2salt_api), &
+      new_unittest("born-asymmetric-overlap", test_born_asymmetric_overlap), &
+      new_unittest("reference-state", test_gfn2_reference_state), &
       new_unittest("pcem", test_gfn2_pcem_api), &
       new_unittest("pcem_io", test_gfn2_pcem_io), &
       new_unittest("mindless-basic", test_gfn2_mindless_basic), &
       new_unittest("mindless-solvation", test_gfn2_mindless_solvation), &
       new_unittest("dmetal", test_gfn2_dmetal), &
       new_unittest("mindless-cosmo", test_gfn2_mindless_cosmo), &
-      new_unittest("wbo", test_gfn2_wbo) &
+      new_unittest("wbo", test_gfn2_wbo), &
+      new_unittest("lmo-molden", test_gfn2_lmo_molden), &
+      new_unittest("pbc3d", test_gfn2_pbc3d) &
       ]
 
 end subroutine collect_gfn2
@@ -138,7 +144,7 @@ subroutine test_gfn2_scc(error)
    call check_(error, res%converged)
 
    call check_(error, res%e_total,-5.070451355118_wp, thr=thr)
-   call check_(error, res%gnorm,   0.006457420125_wp, thr=thr)
+   call check_(error, res%gnorm,   0.006457865418_wp, thr=thr)
    ! value in electron volt
    call check_(error, res%hl_gap, 14.450372368833_wp, thr=1.0e-4_wp)
    call check_(error, res%e_elec, -5.104362813671_wp, thr=thr)
@@ -203,7 +209,7 @@ subroutine test_gfn2_api(error)
    type(TRestart) :: chk
    type(TEnvironment) :: env
    type(scc_results) :: res
-   type(TxTBCalculator) :: calc
+   type(TxTBCalculator) :: calc0, calc
 
    real(wp) :: energy, sigma(3, 3)
    real(wp) :: hl_gap
@@ -218,21 +224,175 @@ subroutine test_gfn2_api(error)
    energy = 0.0_wp
    gradient = 0.0_wp
 
+   ! Ensure loading GFN0-xTB does not overwrite global D4 reference charges
+   call newXTBCalculator(env, mol, calc0, method=0)
+
    call newXTBCalculator(env, mol, calc, method=2)
    call newWavefunction(env, mol, calc, chk)
 
    call calc%singlepoint(env, mol, chk, 2, .false., energy, gradient, sigma, &
       & hl_gap, res)
-   call check_(error, hl_gap, 7.0005867526665_wp, thr=thr)
-   call check_(error, energy,-8.3824793849585_wp, thr=thr)
-   call check_(error, norm2(gradient),0.11544410028854E-01_wp, thr=thr)
+   call check_(error, hl_gap, 7.0005867737230_wp, thr=thr)
+   call check_(error, energy,-8.3824793885230_wp, thr=thr)
+   call check_(error, norm2(gradient),0.11544364742340E-01_wp, thr=thr)
 
    call check_(error, gradient(2,3), 0.00000000000000E+00_wp, thr=thr)
-   call check_(error, gradient(3,1),-0.74649908147372E-03_wp, thr=thr)
-   call check_(error, gradient(1,4),-0.28433755158510E-03_wp, thr=thr)
-   call check_(error, gradient(3,7), 0.99750545315944E-02_wp, thr=thr)
+   call check_(error, gradient(3,1),-0.74644788414501E-03_wp, thr=thr)
+   call check_(error, gradient(1,4),-0.28436357035188E-03_wp, thr=thr)
+   call check_(error, gradient(3,7), 0.99750262249210E-02_wp, thr=thr)
 
 end subroutine test_gfn2_api
+
+
+!> The SCC mixing vector has to transform orthogonally under rotations of the
+!> molecule, otherwise the Broyden iterations depend on the orientation and
+!> the SCC converges to different charges for rotated copies of one molecule.
+!> This requires the off-diagonal quadrupole components to be weighted by
+!> sqrt(2), which is checked here with default SCC accuracy.
+subroutine test_gfn2_rotation(error)
+   use xtb_mctc_accuracy, only : wp
+
+   use xtb_type_molecule
+   use xtb_type_restart
+   use xtb_type_data
+   use xtb_type_environment
+
+   use xtb_xtb_calculator, only : TxTBCalculator, newXTBCalculator, newWavefunction
+
+   !> Failure report, allocated when the check fails.
+   type(error_type), allocatable, intent(out) :: error
+
+   real(wp), parameter :: thr_energy = 1.0e-10_wp
+   real(wp), parameter :: thr_charge = 1.0e-8_wp
+   real(wp), parameter :: pi = 4.0_wp * atan(1.0_wp)
+   integer, parameter :: nat = 5
+   integer, parameter :: at(nat) = [6, 8, 8, 1, 1]
+   real(wp), parameter :: xyz(3, nat) = reshape([&
+      & 0.00000000000000_wp, 0.75589045018313_wp, 0.00000000000000_wp, &
+      & 2.17318504427650_wp, 1.54957542287542_wp, 0.18897261254578_wp, &
+      &-1.98421243173072_wp, 2.26767135054939_wp,-0.18897261254578_wp, &
+      & 0.05669178376373_wp,-1.32280828782048_wp, 0.09448630627289_wp, &
+      &-3.59047963836987_wp, 1.51178090036626_wp, 0.00000000000000_wp], &
+      & shape(xyz))
+   !> Rotation axis, generic to produce all components of the quadrupole
+   real(wp), parameter :: axis(3) = [1.0_wp, 2.0_wp, 3.0_wp] / sqrt(14.0_wp)
+   real(wp), parameter :: angle = 0.25_wp * pi
+
+   type(TMolecule) :: mol
+   type(TRestart) :: chk
+   type(TEnvironment) :: env
+   type(scc_results) :: res
+   type(TxTBCalculator) :: calc
+
+   integer :: irot, i
+   real(wp) :: rot(3, 3), cross(3, 3), xyz_rot(3, nat)
+   real(wp) :: energy(2), charges(nat, 2)
+   real(wp) :: sigma(3, 3), hl_gap
+   real(wp), allocatable :: gradient(:, :)
+
+   call init(env)
+
+   ! Rotation matrix from the Rodrigues formula
+   cross = reshape([ &
+      &  0.0_wp,    axis(3), -axis(2), &
+      & -axis(3),   0.0_wp,   axis(1), &
+      &  axis(2),  -axis(1),  0.0_wp], [3, 3])
+   rot = (1.0_wp - cos(angle)) * spread(axis, 2, 3) * spread(axis, 1, 3) &
+      & + sin(angle) * cross
+   do i = 1, 3
+      rot(i, i) = rot(i, i) + cos(angle)
+   end do
+   xyz_rot = matmul(rot, xyz)
+
+   allocate(gradient(3, nat))
+
+   do irot = 1, 2
+      if (irot == 1) then
+         call init(mol, at, xyz)
+      else
+         call init(mol, at, xyz_rot)
+      end if
+      energy(irot) = 0.0_wp
+      gradient = 0.0_wp
+
+      call newXTBCalculator(env, mol, calc, method=2)
+      call newWavefunction(env, mol, calc, chk)
+
+      call calc%singlepoint(env, mol, chk, 0, .false., energy(irot), gradient, &
+         & sigma, hl_gap, res)
+      call check_(error, res%converged)
+      if (allocated(error)) return
+
+      charges(:, irot) = chk%wfn%q
+      call mol%deallocate
+   end do
+
+   call check_(error, maxval(abs(charges(:, 2) - charges(:, 1))), 0.0_wp, &
+      & thr=thr_charge)
+   if (allocated(error)) return
+
+   call check_(error, energy(2), energy(1), thr=thr_energy)
+
+end subroutine test_gfn2_rotation
+
+subroutine test_gfn2_translation(error)
+   use xtb_mctc_accuracy, only : wp
+
+   use xtb_type_molecule
+   use xtb_type_restart
+   use xtb_type_data
+   use xtb_type_environment
+
+   use xtb_xtb_calculator, only : TxTBCalculator, newXTBCalculator, newWavefunction
+
+   type(error_type), allocatable, intent(out) :: error
+
+   real(wp),parameter :: thr = 1.0e-10_wp
+   integer, parameter :: nat = 7
+   integer, parameter :: at(nat) = [6,6,6,1,1,1,1]
+   real(wp),parameter :: xyz(3,nat) = reshape(&
+      &[0.00000000000000_wp, 0.00000000000000_wp,-1.79755622305860_wp, &
+      & 0.00000000000000_wp, 0.00000000000000_wp, 0.95338756106749_wp, &
+      & 0.00000000000000_wp, 0.00000000000000_wp, 3.22281255790261_wp, &
+      &-0.96412815539807_wp,-1.66991895015711_wp,-2.53624948351102_wp, &
+      &-0.96412815539807_wp, 1.66991895015711_wp,-2.53624948351102_wp, &
+      & 1.92825631079613_wp, 0.00000000000000_wp,-2.53624948351102_wp, &
+      & 0.00000000000000_wp, 0.00000000000000_wp, 5.23010455462158_wp], shape(xyz))
+   real(wp),parameter :: shift(3) = [50.0_wp, -30.0_wp, 20.0_wp]
+
+   type(TMolecule) :: mol, moll
+   type(TRestart) :: chk, chkl
+   type(TEnvironment) :: env
+   type(scc_results) :: res, resl
+   type(TxTBCalculator) :: calc
+
+   integer :: iat
+   real(wp) :: energy, energyl, sigma(3, 3), hl_gap
+   real(wp), allocatable :: gradient(:, :), gradientl(:, :), xyzl(:, :)
+
+   call init(env)
+   allocate(gradient(3, nat), gradientl(3, nat), xyzl(3, nat), source=0.0_wp)
+
+   call init(mol, at, xyz)
+   call newXTBCalculator(env, mol, calc, method=2)
+   call newWavefunction(env, mol, calc, chk)
+   call calc%singlepoint(env, mol, chk, 2, .false., energy, gradient, sigma, &
+      & hl_gap, res)
+
+   ! the multipole integrals and potentials must not depend on the molecular position
+   do iat = 1, nat
+      xyzl(:, iat) = xyz(:, iat) + shift
+   end do
+   call init(moll, at, xyzl)
+   call newWavefunction(env, moll, calc, chkl)
+   call calc%singlepoint(env, moll, chkl, 2, .false., energyl, gradientl, sigma, &
+      & hl_gap, resl)
+
+   call check_(error, energyl, energy, thr=thr)
+   call check_(error, maxval(abs(gradientl - gradient)), 0.0_wp, thr=thr)
+   call check_(error, maxval(abs(resl%dipole - res%dipole)), 0.0_wp, thr=thr)
+
+end subroutine test_gfn2_translation
 
 subroutine test_gfn2gbsa_api(error)
    use xtb_mctc_accuracy, only : wp
@@ -297,9 +457,9 @@ subroutine test_gfn2gbsa_api(error)
    call calc%singlepoint(env, mol, chk, 2, .false., energy, gradient, sigma, &
       & hl_gap, res)
 
-   call check_(error, hl_gap, 3.408607724814_wp, thr=1e-5_wp)
+   call check_(error, hl_gap, 3.408569859125_wp, thr=1e-5_wp)
    call check_(error, energy,-22.002501380096_wp, thr=thr)
-   call check_(error, norm2(gradient),0.19366866479022E-01_wp, thr=thr)
+   call check_(error, norm2(gradient),0.19367559715184E-01_wp, thr=thr)
    call check_(error, gradient(1,1), .9038674439127e-02_wp, thr=thr)
    call check_(error, gradient(3,2),-.1394693523214e-02_wp, thr=thr)
    call check_(error, gradient(3,11),-gradient(3,10), thr=thr)
@@ -371,14 +531,181 @@ subroutine test_gfn2salt_api(error)
 
    call check_(error, hl_gap, 6.895830675032_wp, thr=5e-5_wp)
    call check_(error, energy,-13.027106170796_wp, thr=thr)
-   call check_(error, norm2(gradient),0.014655633557_wp, thr=thr)
+   call check_(error, norm2(gradient),0.014657211478_wp, thr=thr)
 
-   call check_(error, gradient(1,1),-0.6696141112967e-02_wp, thr=thr)
+   call check_(error, gradient(1,1),-0.6694856649275e-02_wp, thr=thr)
    call check_(error, gradient(2,4),-0.7608884457863e-03_wp, thr=thr)
-   call check_(error, gradient(1,5), 0.2359793849677e-02_wp, thr=thr)
-   call check_(error, gradient(3,7), 0.6882248903260e-02_wp, thr=thr)
+   call check_(error, gradient(1,5), 0.2358927421507e-02_wp, thr=thr)
+   call check_(error, gradient(3,7), 0.6883271590152e-02_wp, thr=thr)
 
 end subroutine test_gfn2salt_api
+
+subroutine test_born_asymmetric_overlap(error)
+   use xtb_mctc_accuracy, only : wp
+   use xtb_mctc_convert, only : aatoau
+   use xtb_type_environment, only : TEnvironment, init
+   use xtb_type_molecule, only : TMolecule, init
+   use xtb_solv_gbsa, only : TBorn
+   use xtb_solv_input, only : TSolvInput
+   use xtb_solv_kernel, only : gbKernel
+   use xtb_solv_model, only : TSolvModel, init, newBornModel
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   real(wp), parameter :: step = 1.0e-5_wp
+   real(wp), parameter :: thr2 = sqrt(epsilon(1.0_wp))
+   integer, parameter :: nat = 3, num(nat) = [1, 8, 55], order(nat) = [3, 2, 1]
+   real(wp), parameter :: xyz(3, nat) = reshape([&
+      & 0.0_wp, 0.0_wp, -0.96_wp, &
+      & 0.0_wp, 0.0_wp,  0.00_wp, &
+      & 0.0_wp, 0.0_wp,  2.08_wp], [3, nat]) * aatoau
+
+   type(TEnvironment) :: env
+   type(TMolecule) :: mol, reversed
+   type(TSolvInput) :: input
+   type(TSolvModel) :: model
+   type(TBorn) :: gbsa, reversed_gbsa
+   real(wp) :: rad(nat), reversed_rad(nat), sr(nat), sl(nat)
+   real(wp) :: draddr(3, nat, nat), reversed_draddr(3, nat, nat)
+   real(wp) :: numg(3, nat, nat), reversed_numg(3, nat, nat)
+   integer :: iat, ic
+   logical :: exitRun
+
+   call init(env)
+   call init(mol, num, xyz)
+   call init(reversed, num(order), xyz(:, order))
+
+   input = TSolvInput(solvent="water", alpb=.true., kernel=gbKernel%p16)
+   call init(model, env, input, 2)
+   call env%check(exitRun)
+   call check_(error, .not.exitRun)
+   if (allocated(error)) return
+
+   call newBornModel(model, env, gbsa, mol%at)
+   call newBornModel(model, env, reversed_gbsa, reversed%at)
+
+   call gbsa%update(env, mol%at, mol%xyz)
+   rad = gbsa%brad
+   draddr = gbsa%brdr
+
+   call reversed_gbsa%update(env, reversed%at, reversed%xyz)
+   reversed_rad = reversed_gbsa%brad
+   reversed_draddr = reversed_gbsa%brdr
+
+   if (any(abs(rad - reversed_rad(order)) > thr2)) then
+      call test_failed(error, "Born radii depend on atom order")
+      return
+   end if
+   if (any(abs(draddr - reversed_draddr(:, order, order)) > thr2)) then
+      call test_failed(error, "Born radii derivatives depend on atom order")
+      return
+   end if
+
+   do iat = 1, nat
+      do ic = 1, 3
+         mol%xyz(ic, iat) = mol%xyz(ic, iat) + step
+         call gbsa%update(env, mol%at, mol%xyz)
+         sr = gbsa%brad
+
+         mol%xyz(ic, iat) = mol%xyz(ic, iat) - 2*step
+         call gbsa%update(env, mol%at, mol%xyz)
+         sl = gbsa%brad
+
+         mol%xyz(ic, iat) = mol%xyz(ic, iat) + step
+         numg(ic, iat, :) = 0.5_wp * (sr - sl) / step
+
+         reversed%xyz(ic, iat) = reversed%xyz(ic, iat) + step
+         call reversed_gbsa%update(env, reversed%at, reversed%xyz)
+         sr = reversed_gbsa%brad
+
+         reversed%xyz(ic, iat) = reversed%xyz(ic, iat) - 2*step
+         call reversed_gbsa%update(env, reversed%at, reversed%xyz)
+         sl = reversed_gbsa%brad
+
+         reversed%xyz(ic, iat) = reversed%xyz(ic, iat) + step
+         reversed_numg(ic, iat, :) = 0.5_wp * (sr - sl) / step
+      end do
+   end do
+
+   if (any(abs(numg - draddr) > thr2) .or. &
+      & any(abs(reversed_numg - reversed_draddr) > thr2)) then
+      call test_failed(error, "Born radii derivative does not match finite difference solution")
+   end if
+
+end subroutine test_born_asymmetric_overlap
+
+subroutine test_gfn2_reference_state(error)
+   use xtb_mctc_accuracy, only : wp
+   use xtb_type_environment, only : TEnvironment, init
+   use xtb_type_molecule, only : TMolecule, init
+   use xtb_type_restart, only : TRestart
+   use xtb_type_data, only : scc_results
+   use xtb_xtb_calculator, only : TxTBCalculator, newXTBCalculator, newWavefunction
+   use xtb_main_setup, only : addSolvationModel
+   use xtb_solv_input, only : TSolvInput
+   use xtb_solv_kernel, only : gbKernel
+   use xtb_solv_model, only : TSolvModel, init
+   use xtb_solv_state, only : solutionState
+
+   !> Error handling
+   type(error_type), allocatable, intent(out) :: error
+
+   real(wp), parameter :: thr = 1.0e-10_wp
+   integer, parameter :: nat = 3
+   integer, parameter :: at(nat) = [8, 1, 1]
+   real(wp), parameter :: xyz(3, nat) = reshape([&
+      & 0.00000000000000_wp,  0.00000000000000_wp, -0.73578586109551_wp, &
+      & 1.44183152868459_wp,  0.00000000000000_wp,  0.36789293054775_wp, &
+      &-1.44183152868459_wp,  0.00000000000000_wp,  0.36789293054775_wp], &
+      & shape(xyz))
+   integer, parameter :: states(3) = [&
+      & solutionState%gsolv, solutionState%mol1bar, solutionState%reference]
+   real(wp), parameter :: ref_shifts(3) = [&
+      & 0.00108075969814_wp, 0.00411200603421_wp, 0.00790515518707_wp]
+
+   type(TEnvironment) :: env
+   type(TMolecule) :: mol
+   type(TRestart) :: chk
+   type(TxTBCalculator) :: calc
+   type(TSolvModel) :: model
+   type(scc_results) :: res
+   real(wp) :: energy(3), gradient(3, nat), sigma(3, 3), hl_gap
+   integer :: i
+   logical :: exitRun
+
+   call init(env)
+   call init(mol, at, xyz)
+
+   do i = 1, 3
+      call init(model, env, TSolvInput(solvent="water", alpb=.true., &
+         & kernel=gbKernel%p16, state=states(i)), 2)
+      call env%check(exitRun)
+      call check_(error, .not.exitRun)
+      if (allocated(error)) return
+
+      call check_(error, model%freeEnergyShift, ref_shifts(i), thr=thr)
+      if (allocated(error)) return
+
+      call newXTBCalculator(env, mol, calc, method=2)
+      call newWavefunction(env, mol, calc, chk)
+      call addSolvationModel(env, calc, TSolvInput(solvent="water", alpb=.true., &
+         & kernel=gbKernel%p16, state=states(i)))
+
+      energy(i) = 0.0_wp
+      gradient = 0.0_wp
+      call calc%singlepoint(env, mol, chk, 0, .false., energy(i), gradient, &
+         & sigma, hl_gap, res)
+      call env%check(exitRun)
+      call check_(error, .not.exitRun)
+      if (allocated(error)) return
+   end do
+
+   call check_(error, energy(2) - energy(1), ref_shifts(2) - ref_shifts(1), thr=thr)
+   if (allocated(error)) return
+   call check_(error, energy(3) - energy(2), ref_shifts(3) - ref_shifts(2), thr=thr)
+
+end subroutine test_gfn2_reference_state
 
 subroutine test_gfn2_pcem_api(error)
    use xtb_mctc_accuracy, only : wp
@@ -447,14 +774,14 @@ subroutine test_gfn2_pcem_api(error)
    call calc%singlepoint(env, mol, chk, 2, .false., energy, gradient, sigma, &
       & hl_gap, res)
 
-   call check_(error, hl_gap, 12.391144584178_wp, thr=thr)
-   call check_(error, energy,-20.323978512117_wp, thr=thr)
-   call check_(error, norm2(gradient),0.78119239557115E-02_wp, thr=thr)
+   call check_(error, hl_gap, 12.391068118394_wp, thr=thr)
+   call check_(error, energy,-20.323978521620_wp, thr=thr)
+   call check_(error, norm2(gradient),0.78076153797941E-02_wp, thr=thr)
 
-   call check_(error, gradient(1,5),-0.22192122053513E-02_wp, thr=thr)
-   call check_(error, gradient(2,2), 0.22192122053512E-02_wp, thr=thr)
-   call check_(error, gradient(1,4), 0.95621597761913E-03_wp, thr=thr)
-   call check_(error, gradient(3,6),-0.11904153838296E-02_wp, thr=thr)
+   call check_(error, gradient(1,5),-0.22189427492460E-02_wp, thr=thr)
+   call check_(error, gradient(2,2), 0.22189427492460E-02_wp, thr=thr)
+   call check_(error, gradient(1,4), 0.95540588922924E-03_wp, thr=thr)
+   call check_(error, gradient(3,6),-0.11891251315498E-02_wp, thr=thr)
 
    ! reset
    call mol%deallocate
@@ -478,20 +805,20 @@ subroutine test_gfn2_pcem_api(error)
    call calc%singlepoint(env, mol, chk, 2, .false., energy, gradient, sigma, &
       & hl_gap, res)
 
-   call check_(error, hl_gap, 12.718203165741_wp, thr=thr)
-   call check_(error, energy,-10.160927754235_wp, thr=thr)
-   call check_(error, norm2(gradient),0.21549557655285E-01_wp, thr=thr)
+   call check_(error, hl_gap, 12.718455481122_wp, thr=thr)
+   call check_(error, energy,-10.160927759700_wp, thr=thr)
+   call check_(error, norm2(gradient),0.21551804174226E-01_wp, thr=thr)
 
-   call check_(error, gradient(1,5),-0.20326749264006E-02_wp, thr=thr)
-   call check_(error, gradient(2,2), 0.33125459724368E-02_wp, thr=thr)
-   call check_(error, gradient(1,4),-0.11929405659085E-02_wp, thr=thr)
-   call check_(error, gradient(3,6),-0.16607682747438E-02_wp, thr=thr)
+   call check_(error, gradient(1,5),-0.20334039614311E-02_wp, thr=thr)
+   call check_(error, gradient(2,2), 0.33126841581794E-02_wp, thr=thr)
+   call check_(error, gradient(1,4),-0.11907166495160E-02_wp, thr=thr)
+   call check_(error, gradient(3,6),-0.16630898155791E-02_wp, thr=thr)
 
-   call check_(error, norm2(calc%pcem%grd),0.10043976337709E-01_wp, thr=thr)
-   call check_(error, calc%pcem%grd(1,5),-0.24831958012524E-03_wp, thr=thr)
-   call check_(error, calc%pcem%grd(2,2), 0.14208444722973E-02_wp, thr=thr)
-   call check_(error, calc%pcem%grd(1,4), 0.37466852704082E-02_wp, thr=thr)
-   call check_(error, calc%pcem%grd(3,6), 0.65161344334732E-03_wp, thr=thr)
+   call check_(error, norm2(calc%pcem%grd),0.10043973324176E-01_wp, thr=thr)
+   call check_(error, calc%pcem%grd(1,5),-0.24831204136192E-03_wp, thr=thr)
+   call check_(error, calc%pcem%grd(2,2), 0.14208406102449E-02_wp, thr=thr)
+   call check_(error, calc%pcem%grd(1,4), 0.37466631500699E-02_wp, thr=thr)
+   call check_(error, calc%pcem%grd(3,6), 0.65161176362747E-03_wp, thr=thr)
 
    ! reset
    energy = 0.0_wp
@@ -503,20 +830,20 @@ subroutine test_gfn2_pcem_api(error)
    call calc%singlepoint(env, mol, chk, 2, .false., energy, gradient, sigma, &
       & hl_gap, res)
 
-   call check_(error, hl_gap, 13.024345612330_wp, thr=thr)
-   call check_(error, energy,-10.168788268962_wp, thr=thr)
-   call check_(error, norm2(gradient),0.18113624400926E-01_wp, thr=thr)
+   call check_(error, hl_gap, 13.024343872635_wp, thr=thr)
+   call check_(error, energy,-10.168788273809_wp, thr=thr)
+   call check_(error, norm2(gradient),0.18113596683381E-01_wp, thr=thr)
 
-   call check_(error, gradient(1,5),-0.50646289499094E-03_wp, thr=thr)
-   call check_(error, gradient(2,2), 0.25468320656932E-02_wp, thr=thr)
-   call check_(error, gradient(1,4),-0.74927880093291E-02_wp, thr=thr)
-   call check_(error, gradient(3,6),-0.13248514654811E-02_wp, thr=thr)
+   call check_(error, gradient(1,5),-0.50646504765897E-03_wp, thr=thr)
+   call check_(error, gradient(2,2), 0.25468339426474E-02_wp, thr=thr)
+   call check_(error, gradient(1,4),-0.74927874059254E-02_wp, thr=thr)
+   call check_(error, gradient(3,6),-0.13248453126325E-02_wp, thr=thr)
 
-   call check_(error, norm2(calc%pcem%grd),0.18721791896294E-01_wp, thr=thr)
-   call check_(error, calc%pcem%grd(1,5),-0.21573703225712E-02_wp, thr=thr)
-   call check_(error, calc%pcem%grd(2,2), 0.25653662154150E-02_wp, thr=thr)
-   call check_(error, calc%pcem%grd(1,4), 0.12124342986218E-01_wp, thr=thr)
-   call check_(error, calc%pcem%grd(3,6), 0.12140575062433E-02_wp, thr=thr)
+   call check_(error, norm2(calc%pcem%grd),0.18721775490129E-01_wp, thr=thr)
+   call check_(error, calc%pcem%grd(1,5),-0.21573659448600E-02_wp, thr=thr)
+   call check_(error, calc%pcem%grd(2,2), 0.25653642490271E-02_wp, thr=thr)
+   call check_(error, calc%pcem%grd(1,4), 0.12124325222776E-01_wp, thr=thr)
+   call check_(error, calc%pcem%grd(3,6), 0.12140563197835E-02_wp, thr=thr)
 
 end subroutine test_gfn2_pcem_api
 
@@ -584,14 +911,14 @@ subroutine test_gfn2_pcem_io(error)
    call calc%singlepoint(env, mol, chk, 2, .false., energy, gradient, sigma, &
       & hl_gap, res)
 
-   call check_(error, hl_gap, 12.391144584178_wp, thr=thr)
-   call check_(error, energy,-20.323978512117_wp, thr=thr)
-   call check_(error, norm2(gradient),0.78119239557115E-02_wp, thr=thr)
+   call check_(error, hl_gap, 12.391068118394_wp, thr=thr)
+   call check_(error, energy,-20.323978521620_wp, thr=thr)
+   call check_(error, norm2(gradient),0.78076153797936E-02_wp, thr=thr)
 
-   call check_(error, gradient(1,5),-0.22192122053513E-02_wp, thr=thr)
-   call check_(error, gradient(2,2), 0.22192122053512E-02_wp, thr=thr)
-   call check_(error, gradient(1,4), 0.95621597761913E-03_wp, thr=thr)
-   call check_(error, gradient(3,6),-0.11904153838296E-02_wp, thr=thr)
+   call check_(error, gradient(1,5),-0.22189427492459E-02_wp, thr=thr)
+   call check_(error, gradient(2,2), 0.22189427492461E-02_wp, thr=thr)
+   call check_(error, gradient(1,4), 0.95540588922909E-03_wp, thr=thr)
+   call check_(error, gradient(3,6),-0.11891251315491E-02_wp, thr=thr)
 
    ! reset
    call mol%deallocate
@@ -622,20 +949,20 @@ subroutine test_gfn2_pcem_io(error)
    call calc%singlepoint(env, mol, chk, 2, .false., energy, gradient, sigma, &
       & hl_gap, res)
 
-   call check_(error, hl_gap, 12.718203165741_wp, thr=thr)
-   call check_(error, energy,-10.160927754235_wp, thr=thr)
-   call check_(error, norm2(gradient),0.21549557655285E-01_wp, thr=thr)
+   call check_(error, hl_gap, 12.718455481122_wp, thr=thr)
+   call check_(error, energy,-10.160927759700_wp, thr=thr)
+   call check_(error, norm2(gradient),0.21551804174226E-01_wp, thr=thr)
 
-   call check_(error, gradient(1,5),-0.20326749264006E-02_wp, thr=thr)
-   call check_(error, gradient(2,2), 0.33125459724368E-02_wp, thr=thr)
-   call check_(error, gradient(1,4),-0.11929405659085E-02_wp, thr=thr)
-   call check_(error, gradient(3,6),-0.16607682747438E-02_wp, thr=thr)
+   call check_(error, gradient(1,5),-0.20334039614311E-02_wp, thr=thr)
+   call check_(error, gradient(2,2), 0.33126841581794E-02_wp, thr=thr)
+   call check_(error, gradient(1,4),-0.11907166495160E-02_wp, thr=thr)
+   call check_(error, gradient(3,6),-0.16630898155791E-02_wp, thr=thr)
 
-   call check_(error, norm2(calc%pcem%grd),0.10043976337709E-01_wp, thr=thr)
-   call check_(error, calc%pcem%grd(1,5),-0.24831958012524E-03_wp, thr=thr)
-   call check_(error, calc%pcem%grd(2,2), 0.14208444722973E-02_wp, thr=thr)
-   call check_(error, calc%pcem%grd(1,4), 0.37466852704082E-02_wp, thr=thr)
-   call check_(error, calc%pcem%grd(3,6), 0.65161344334732E-03_wp, thr=thr)
+   call check_(error, norm2(calc%pcem%grd),0.10043973324176E-01_wp, thr=thr)
+   call check_(error, calc%pcem%grd(1,5),-0.24831204136192E-03_wp, thr=thr)
+   call check_(error, calc%pcem%grd(2,2), 0.14208406102449E-02_wp, thr=thr)
+   call check_(error, calc%pcem%grd(1,4), 0.37466631500699E-02_wp, thr=thr)
+   call check_(error, calc%pcem%grd(3,6), 0.65161176362747E-03_wp, thr=thr)
 
    ! reset
    energy = 0.0_wp
@@ -647,20 +974,20 @@ subroutine test_gfn2_pcem_io(error)
    call calc%singlepoint(env, mol, chk, 2, .false., energy, gradient, sigma, &
       & hl_gap, res)
 
-   call check_(error, hl_gap, 13.024345612330_wp, thr=thr)
-   call check_(error, energy,-10.168788268962_wp, thr=thr)
-   call check_(error, norm2(gradient),0.18113624400926E-01_wp, thr=thr)
+   call check_(error, hl_gap, 13.024343872635_wp, thr=thr)
+   call check_(error, energy,-10.168788273809_wp, thr=thr)
+   call check_(error, norm2(gradient),0.18113596683381E-01_wp, thr=thr)
 
-   call check_(error, gradient(1,5),-0.50646289499094E-03_wp, thr=thr)
-   call check_(error, gradient(2,2), 0.25468320656932E-02_wp, thr=thr)
-   call check_(error, gradient(1,4),-0.74927880093291E-02_wp, thr=thr)
-   call check_(error, gradient(3,6),-0.13248514654811E-02_wp, thr=thr)
+   call check_(error, gradient(1,5),-0.50646504765897E-03_wp, thr=thr)
+   call check_(error, gradient(2,2), 0.25468339426474E-02_wp, thr=thr)
+   call check_(error, gradient(1,4),-0.74927874059254E-02_wp, thr=thr)
+   call check_(error, gradient(3,6),-0.13248453126325E-02_wp, thr=thr)
 
-   call check_(error, norm2(calc%pcem%grd),0.18721791896294E-01_wp, thr=thr)
-   call check_(error, calc%pcem%grd(1,5),-0.21573703225712E-02_wp, thr=thr)
-   call check_(error, calc%pcem%grd(2,2), 0.25653662154150E-02_wp, thr=thr)
-   call check_(error, calc%pcem%grd(1,4), 0.12124342986218E-01_wp, thr=thr)
-   call check_(error, calc%pcem%grd(3,6), 0.12140575062433E-02_wp, thr=thr)
+   call check_(error, norm2(calc%pcem%grd),0.18721775490129E-01_wp, thr=thr)
+   call check_(error, calc%pcem%grd(1,5),-0.21573659448600E-02_wp, thr=thr)
+   call check_(error, calc%pcem%grd(2,2), 0.25653642490271E-02_wp, thr=thr)
+   call check_(error, calc%pcem%grd(1,4), 0.12124325222776E-01_wp, thr=thr)
+   call check_(error, calc%pcem%grd(3,6), 0.12140563197835E-02_wp, thr=thr)
 
 end subroutine test_gfn2_pcem_io
 
@@ -696,20 +1023,20 @@ subroutine test_gfn2_mindless_basic(error)
       & "mindless01", "mindless02", "mindless03", "mindless04", "mindless05", &
       & "mindless06", "mindless07", "mindless08", "mindless09", "mindless10"]
    real(wp), parameter :: ref_energies(10) = &
-      &[-30.348902328339_wp, -24.069929673504_wp, -23.718708414840_wp, &
-      & -22.751497890244_wp, -27.735987617741_wp, -18.559531652263_wp, &
-      & -33.423246445911_wp, -29.982410709899_wp, -20.549458882257_wp, &
-      & -25.648093031152_wp]
+      &[-30.348902346938_wp, -24.069929673504_wp, -23.718708414840_wp, &
+      & -22.751497906224_wp, -27.735987617741_wp, -18.559531668944_wp, &
+      & -33.423246459926_wp, -29.982410734352_wp, -20.549458882257_wp, &
+      & -25.648093047127_wp]
    real(wp), parameter :: ref_gnorms(10) = &
-      &[0.06081938165963_wp, 0.05480379303387_wp, 0.04179957306749_wp, &
-      & 0.06932568214054_wp, 0.05133081215262_wp, 0.05897000784363_wp, &
-      & 0.04600837003153_wp, 0.06088718433105_wp, 0.05314451272641_wp, &
-      & 0.04588800056975_wp]
+      &[0.06081860391196_wp, 0.05480374997753_wp, 0.04180003046237_wp, &
+      & 0.06932469610481_wp, 0.05133165781937_wp, 0.05897030185161_wp, &
+      & 0.04600837003153_wp, 0.06088707462221_wp, 0.05314386793712_wp, &
+      & 0.04588827433979_wp]
    real(wp), parameter :: ref_hlgaps(10) = &
-      &[2.2611412120964_wp, 1.2455369848896_wp, 0.1490345448030_wp, &
-      & 1.2694246332861_wp, 2.2362028272626_wp, 2.6053844166160_wp, &
-      & 2.6312636988491_wp, 0.8502228061534_wp, 3.2960732039022_wp, &
-      & 0.4185654147579_wp]
+      &[2.2611051371676_wp, 1.2455353260482_wp, 0.1489849070154_wp, &
+      & 1.2694337466726_wp, 2.2361895968785_wp, 2.6052851670765_wp, &
+      & 2.6312110442199_wp, 0.8502447036074_wp, 3.2960764671281_wp, &
+      & 0.4185678542798_wp]
 
    call init(env)
    do iMol = 1, 10
@@ -780,20 +1107,20 @@ subroutine test_gfn2_mindless_solvation(error)
       & "h2o", "chcl3", "thf", "acetonitrile", "toluene", &
       & "ch2cl2", "ether", "methanol", "cs2", "dmso"]
    real(wp), parameter :: ref_energies(10) = &
-      &[-30.384994095620_wp, -24.092790321708_wp, -23.760000587724_wp, &
-      & -22.759033676135_wp, -27.755756860587_wp, -18.578906535415_wp, &
-      & -33.448544467530_wp, -29.993777657049_wp, -20.567481283491_wp, &
-      & -25.665458003353_wp]
+      &[-30.384994107546_wp, -24.092790321708_wp, -23.760000587724_wp, &
+      & -22.759033691514_wp, -27.755756860587_wp, -18.578906552199_wp, &
+      & -33.448544467530_wp, -29.993777680700_wp, -20.567481283491_wp, &
+      & -25.665458019157_wp]
    real(wp), parameter :: ref_gnorms(10) = &
-      &[0.064382736361151_wp, 0.055824257363022_wp, 0.040696787567357_wp, &
-      & 0.073197307180171_wp, 0.049852029310233_wp, 0.053051084845551_wp, &
-      & 0.046463198340453_wp, 0.057936724779824_wp, 0.055081716352177_wp, &
-      & 0.045339090185313_wp]
+      &[0.064382549110824_wp, 0.055824640225377_wp, 0.040696600402333_wp, &
+      & 0.073196929823830_wp, 0.049853680430954_wp, 0.053051001578728_wp, &
+      & 0.046461139146085_wp, 0.057937529580509_wp, 0.055081761535570_wp, &
+      & 0.045339325291251_wp]
    real(wp), parameter :: ref_hlgaps(10) = &
-      &[2.5109978045214_wp, 1.3559515037838_wp, 0.1719065524538_wp, &
-      & 1.2428812469179_wp, 2.1428443722148_wp, 2.2548300583012_wp, &
-      & 2.6935601499212_wp, 0.83100059690964_wp, 3.3270919380043_wp, &
-      & 0.3859217429034_wp]
+      &[2.5109870734258_wp, 1.3559660073544_wp, 0.1719324902715_wp, &
+      & 1.2428846811143_wp, 2.1427986112400_wp, 2.2547543313859_wp, &
+      & 2.6934479806607_wp, 0.83095433836574_wp, 3.3270810510445_wp, &
+      & 0.3858722459905_wp]
 
    call init(env)
    do iMol = 1, 10
@@ -862,9 +1189,9 @@ subroutine test_gfn2_dmetal(error)
    real(wp), parameter :: ref_energies(3) = &
       &[-34.066853522474_wp, -34.078580189077_wp, -34.078529449408_wp]
    real(wp), parameter :: ref_gnorms(3) = &
-      &[0.26985488354859_wp, 0.26591831790033_wp, 0.26613440125774_wp]
+      &[0.26985508088903_wp, 0.26593471388897_wp, 0.26615193356412_wp]
    real(wp), parameter :: ref_hlgaps(3) = &
-      &[ 2.9239308006972_wp,  2.9163891345974_wp,  2.9168589130125_wp]
+      &[ 2.9239302840900_wp,  2.9165099708686_wp,  2.9169886755608_wp]
 
    call init(env)
    do iMol = 1, 3
@@ -903,6 +1230,7 @@ end subroutine test_gfn2_dmetal
 
 subroutine test_gfn2_mindless_cosmo(error)
    use xtb_mctc_accuracy, only : wp
+   use xtb_mctc_global, only : persistentEnv
    use xtb_test_molstock, only : getMolecule
 
    use xtb_type_molecule
@@ -938,22 +1266,23 @@ subroutine test_gfn2_mindless_cosmo(error)
       & "h2o", "chcl3", "thf", "acetonitrile", "toluene", &
       & "ch2cl2", "ether", "methanol", "cs2", "dmso"]
    real(wp), parameter :: ref_energies(10) = &
-      &[-30.398257570644_wp,-24.125868305041_wp,-23.787177902522_wp, &
-      & -22.779539008049_wp,-27.783054701847_wp,-18.610486346192_wp, &
-      & -33.456896298026_wp,-30.008556230192_wp,-20.588957648989_wp, &
-      & -25.684670492104_wp]
+      &[-30.398257705621_wp,-24.125868373180_wp,-23.787176871118_wp, &
+      & -22.779539025477_wp,-27.783054816813_wp,-18.610486803943_wp, &
+      & -33.456895976494_wp,-30.008556314468_wp,-20.588957661926_wp, &
+      & -25.684671226267_wp]
    real(wp), parameter :: ref_gnorms(10) = &
-      &[0.070117675966_wp, 0.060272066809_wp, 0.048063628868_wp, &
-      & 0.076296084561_wp, 0.050041916284_wp, 0.051542825738_wp, &
-      & 0.046066119467_wp, 0.060436009320_wp, 0.058023381592_wp, &
-      & 0.050440402702_wp]
+      &[0.070118274688_wp, 0.060272025636_wp, 0.048063907692_wp, &
+      & 0.076295318322_wp, 0.050041390331_wp, 0.051542844593_wp, &
+      & 0.046067454533_wp, 0.060435250964_wp, 0.058023794880_wp, &
+      & 0.050440859372_wp]
    real(wp), parameter :: ref_hlgaps(10) = &
-      &[3.173028297842_wp, 1.553006040621_wp, 0.324761161079_wp, &
-      & 1.233091187215_wp, 1.918282889245_wp, 2.067664999523_wp, &
-      & 2.757505697757_wp, 0.846361565116_wp, 3.336544801399_wp, &
-      & 0.315118656281_wp]
+      &[3.173016834617_wp, 1.553005118896_wp, 0.324800655503_wp, &
+      & 1.233104377127_wp, 1.918285472268_wp, 2.067687713704_wp, &
+      & 2.757568586738_wp, 0.846322891292_wp, 3.336532469617_wp, &
+      & 0.315091487032_wp]
 
    call init(env)
+   persistentEnv%io%namespace = 'gfn2_cosmo'
    do iMol = 1, 10
 
       call getMolecule(mol, mindless(iMol))
@@ -982,6 +1311,8 @@ subroutine test_gfn2_mindless_cosmo(error)
       call check_(error, hl_gap, ref_hlgaps(iMol), thr=thr)
 
    end do
+   call delete_file('xtb.cosmo')
+   deallocate(persistentEnv%io%namespace)
 end subroutine test_gfn2_mindless_cosmo
 
 subroutine test_gfn2_wbo(error)
@@ -1044,14 +1375,14 @@ subroutine test_gfn2_wbo(error)
    call check_(error, .not.exitRun)
 
    ! check  scc !
-   call check_(error, energy, -34.191439852632_wp, thr=thr)
-   call check_(error, norm2(gradient), 0.041770673817_wp, thr=thr)
-   call check_(error, hl_gap, 3.769023080904_wp, thr=thr)
+   call check_(error, energy, -34.191439870627_wp, thr=thr)
+   call check_(error, norm2(gradient), 0.041767312316_wp, thr=thr)
+   call check_(error, hl_gap, 3.769053770839_wp, thr=thr)
 
    ! check wbo !
-   call check_(error, chk%wfn%wbo(1,2), 0.889766438284303_wp,thr=thr) 
-   call check_(error, chk%wfn%wbo(3,4), 1.728632460261216E-002_wp,thr=thr) 
-   call check_(error, chk%wfn%wbo(2,10), 2.73380919723017_wp,thr=thr) 
+   call check_(error, chk%wfn%wbo(1,2), 0.889766823730745_wp,thr=thr) 
+   call check_(error, chk%wfn%wbo(3,4), 1.728709690632781E-002_wp,thr=thr) 
+   call check_(error, chk%wfn%wbo(2,10), 2.73379950999972_wp,thr=thr) 
 
    !-----!
    ! UHF !
@@ -1078,16 +1409,213 @@ subroutine test_gfn2_wbo(error)
    call check_(error, .not.exitRun)
 
    ! check  scc !
-   call check_(error, energy, -33.314958144107_wp, thr=thr)
-   call check_(error, norm2(gradient), 0.018945181484_wp, thr=thr)
-   call check_(error, hl_gap, 1.805948321662_wp, thr=thr)
+   call check_(error, energy, -33.314958110968_wp, thr=thr)
+   call check_(error, norm2(gradient), 0.018945278169_wp, thr=thr)
+   call check_(error, hl_gap, 1.805933417114_wp, thr=thr)
 
 
    ! check wbo !
-   call check_(error, chk%wfn%wbo(1,2), 0.587095913328687_wp,thr=thr) 
-   call check_(error, chk%wfn%wbo(3,4), 3.798539382576892E-002_wp,thr=thr) 
-   call check_(error, chk%wfn%wbo(2,10), 2.81892857328157_wp,thr=thr) 
+   call check_(error, chk%wfn%wbo(1,2), 0.587096187821390_wp,thr=thr) 
+   call check_(error, chk%wfn%wbo(3,4), 3.798528974276730E-002_wp,thr=thr) 
+   call check_(error, chk%wfn%wbo(2,10), 2.81892815139406_wp,thr=thr) 
 
 end subroutine test_gfn2_wbo
+
+!> Check LMO center file and optional the molden output
+subroutine test_gfn2_lmo_molden(error)
+   use xtb_mctc_accuracy, only : wp
+   use mctc_io_convert, only : aatoau
+   use xtb_test_molstock, only : getMolecule
+
+   use xtb_type_molecule
+   use xtb_type_data, only : scc_results
+   use xtb_type_environment, only : TEnvironment, init
+   use xtb_type_restart, only : TRestart
+   use xtb_setparam, only : set
+   use xtb_solv_model, only : TSolvModel
+
+   use xtb_xtb_calculator, only : TxTBCalculator, newXTBCalculator, newWavefunction
+   use xtb_propertyoutput, only : main_property
+
+   type(error_type), allocatable, intent(out) :: error
+
+   type(TEnvironment) :: env
+   type(TMolecule) :: mol
+   type(TRestart) :: chk
+   type(TxTBCalculator) :: calc
+   type(scc_results) :: res
+   type(TSolvModel), allocatable :: solvModel
+
+   real(wp) :: energy, hl_gap, sigma(3,3)
+   real(wp), allocatable :: gradient(:,:)
+   integer :: unit1, unit2, stat1, stat2
+   character(len=1024) :: line1, line2
+   logical :: exitRun
+   logical :: exist_lmoinfo, exist_lmocent, exist_molden, exist_molden_lmo
+   logical :: pr_lmo_save, pr_molden_save, pr_charges_save, pr_wiberg_save
+   logical :: differ
+   logical :: in_mo1, in_mo2
+   
+   energy = 0.0_wp
+   call init(env)
+   call getMolecule(mol, 'co_cnx6')
+   mol%xyz = mol%xyz*aatoau
+   allocate(gradient(3, mol%n))
+
+   call newXTBCalculator(env, mol, calc, 'param_gfn2-xtb.txt', 2)
+   call newWavefunction(env, mol, calc, chk)
+
+   call env%check(exitRun)
+   call check_(error, .not.exitRun)
+   if (allocated(error)) return
+
+   ! Mirror the command line with molden and lmo options
+   pr_lmo_save = set%pr_lmo
+   pr_molden_save = set%pr_molden_input
+   pr_charges_save = set%pr_charges
+   pr_wiberg_save = set%pr_wiberg
+   set%pr_lmo = .true.
+   set%pr_molden_input = .true.
+   set%pr_charges = .false.
+   set%pr_wiberg = .false.
+
+   call calc%singlepoint(env, mol, chk, 2, .false., energy, gradient, sigma, &
+      & hl_gap, res)
+
+   call env%check(exitRun)
+   call check_(error, .not.exitRun)
+   if (allocated(error)) return
+
+   ! The canonical Molden file is written by the property printout
+   call main_property(6, env, mol, chk%wfn, calc%basis, calc%xtbData, res, &
+      & solvModel, 1.0_wp)
+
+   set%pr_lmo = pr_lmo_save
+   set%pr_molden_input = pr_molden_save
+   set%pr_charges = pr_charges_save
+   set%pr_wiberg = pr_wiberg_save
+
+   ! Check LMO classification results
+   call check_(error, allocated(res%iff_results))
+   if (allocated(error)) return
+   call check_(error, res%iff_results%nlmo, 33)
+   if (allocated(error)) return
+
+   ! Check LMO center files
+   inquire(file='xtblmoinfo', exist=exist_lmoinfo)
+   inquire(file='lmocent.coord', exist=exist_lmocent)
+   call check_(error, exist_lmoinfo)
+   if (allocated(error)) return
+   call check_(error, exist_lmocent)
+   if (allocated(error)) return
+
+   ! Check that both canonical and localized-MO Molden files are written
+   inquire(file='molden.input', exist=exist_molden)
+   inquire(file='molden-lmo.input', exist=exist_molden_lmo)
+   call check_(error, exist_molden)
+   if (allocated(error)) return
+   call check_(error, exist_molden_lmo)
+   if (allocated(error)) return
+
+   ! Check that localized and canonical coefficients are different
+   differ = .false.
+   in_mo1 = .false.
+   in_mo2 = .false.
+   open(newunit=unit1, file='molden.input', status='old', action='read')
+   open(newunit=unit2, file='molden-lmo.input', status='old', action='read')
+   do
+      ! Next coefficient line of the canonical file
+      do
+         read(unit1, '(a)', iostat=stat1) line1
+         if (stat1 /= 0) exit
+         if (index(line1, '[MO]') == 1) then
+            in_mo1 = .true.
+            cycle
+         end if
+         if (in_mo1 .and. .not.any(line1(1:4) == ['Sym=', 'Ene=', 'Spin', 'Occu'])) exit
+      end do
+      ! Next coefficient line of the localized file
+      do
+         read(unit2, '(a)', iostat=stat2) line2
+         if (stat2 /= 0) exit
+         if (index(line2, '[MO]') == 1) then
+            in_mo2 = .true.
+            cycle
+         end if
+         if (in_mo2 .and. .not.any(line2(1:4) == ['Sym=', 'Ene=', 'Spin', 'Occu'])) exit
+      end do
+      if (stat1 /= 0 .or. stat2 /= 0) then
+         if (stat1 /= stat2) differ = .true.
+         exit
+      end if
+      if (line1 /= line2) then
+         differ = .true.
+         exit
+      end if
+   end do
+   close(unit1)
+   close(unit2)
+   call check_(error, differ)
+   if (allocated(error)) return
+
+   call delete_file('xtblmoinfo')
+   call delete_file('lmocent.coord')
+   call delete_file('coordprot.0')
+   call delete_file('xtbscreen.xyz')
+   call delete_file('molden.input')
+   call delete_file('molden-lmo.input')
+
+end subroutine test_gfn2_lmo_molden
+
+
+subroutine test_gfn2_pbc3d(error)
+   use xtb_mctc_accuracy, only : wp
+   use xtb_type_molecule
+   use xtb_type_environment
+   use xtb_pbc_tools
+   use xtb_xtb_calculator, only : TxTBCalculator, newXTBCalculator
+
+   type(error_type), allocatable, intent(out) :: error
+
+   integer, parameter :: nat = 3
+   integer, parameter :: at(nat) = [9, 9, 20]
+   real(wp), parameter :: abc(3, nat) = reshape(&
+      &[0.25_wp, 0.25_wp, 0.25_wp, &
+      & 0.75_wp, 0.75_wp, 0.75_wp, &
+      & 0.00_wp, 0.00_wp, 0.00_wp], shape(abc))
+   real(wp), parameter :: lattice(3, 3) = reshape(&
+      &[5.9598811567890_wp, 2.1071361905157_wp, 3.6496669404404_wp, &
+      & 0.0000000000000_wp, 6.3214085715472_wp, 3.6496669404404_wp, &
+      & 0.0000000000000_wp, 0.0000000000000_wp, 7.2993338808807_wp], &
+      & shape(lattice))
+
+   type(TMolecule) :: mol
+   type(TEnvironment) :: env
+   type(TxTBCalculator) :: calc
+   real(wp), allocatable :: xyz(:, :)
+   logical :: exitRun
+   character(len=:), allocatable :: err_msg
+
+   call init(env)
+   allocate(xyz(3, nat))
+   call coord_trafo(nat, lattice, abc, xyz)
+   call init(mol, at, xyz, lattice=lattice)
+
+   call newXTBCalculator(env, mol, calc, 'param_gfn2-xtb.txt', 2)
+   call env%check(exitRun)
+   call check_(error, exitRun, .true.)
+   if (allocated(error)) return
+
+   call env%getLog(err_msg)
+   if (index(err_msg, "Native periodic GFN1-xTB and GFN2-xTB calculations are deprecated and unsupported") == 0) then
+      call test_failed(error, "Missing deprecation message for native periodic GFN2-xTB")
+      return
+   end if
+   if (index(err_msg, "--tblite") == 0) then
+      call test_failed(error, "Error message does not recommend --tblite")
+      return
+   end if
+
+end subroutine test_gfn2_pbc3d
 
 end module test_gfn2

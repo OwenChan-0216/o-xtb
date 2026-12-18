@@ -85,7 +85,7 @@ module xtb_setmod
 
    implicit none
 
-   private :: wp,mirror_line,getValue
+   private :: wp,mirror_line,getValue,colon_only_error
 
    character,private,parameter :: flag = '$'
    character,private,parameter :: colon = ':'
@@ -128,6 +128,17 @@ character(len=*), parameter :: gfn_method_hint = &
    end interface
 
 contains
+
+!> Report atom dependent keys written as 'key=value' instead of 'key: value'.
+subroutine colon_only_error(env,group,key,val,source)
+   type(TEnvironment), intent(inout) :: env
+   character(len=*), intent(in) :: group
+   character(len=*), intent(in) :: key
+   character(len=*), intent(in) :: val
+   character(len=*), intent(in) :: source
+   call env%error("'"//key//"="//val//"' is not supported in $"//group//", "// &
+      & "maybe you meant: '"//key//": "//val//"'",source)
+end subroutine colon_only_error
 
 subroutine write_set(ictrl)
 
@@ -279,6 +290,7 @@ subroutine write_set_md(ictrl)
    write(ictrl,'(3x,"step=",g0)') set%tstep_md
    write(ictrl,'(3x,"hmass=",i0)') set%md_hmass
    write(ictrl,'(3x,"shake=",i0)') set%shake_mode
+   write(ictrl,'(3x,"shakeprint=",i0)') bool2int(set%shake_print)
    write(ictrl,'(3x,"sccacc=",g0)') set%accu_md
    write(ictrl,'(3x,"forcewrrestart=",i0)') bool2int(set%forcewrrestart)
 end subroutine write_set_md
@@ -300,7 +312,8 @@ subroutine write_set_hess(ictrl)
    implicit none
    integer,intent(in) :: ictrl
    write(ictrl,'(a,"hess")') flag
-   write(ictrl,'(3x,"sccacc=",g0)') set%accu_hess
+   if (allocated(set%accu_hess)) &
+      write(ictrl,'(3x,"sccacc=",g0)') set%accu_hess
    write(ictrl,'(3x,"step=",g0)') set%step_hess
    write(ictrl,'(3x,"scale=",g0)') set%scale_hess
    write(ictrl,'(3x,"imagmin=",g0)') set%imagmin_hess
@@ -389,6 +402,7 @@ subroutine write_set_write(ictrl)
    write(ictrl,'(3x,"output file=",a)')      set%property_file
    write(ictrl,'(3x,"esp=",a)')              bool2string(set%pr_esp)
    if (allocated(set%esp_gridfile)) write(ictrl,'(3x,"gridfile=",a)')         set%esp_gridfile
+   write(ictrl,'(3x,"gridpoints=",i0)')      set%esp_nang
    write(ictrl,'(3x,"mos=",a)')              bool2string(set%pr_molden_input)
    write(ictrl,'(3x,"gbw=",a)')              bool2string(set%pr_gbw)
    write(ictrl,'(3x,"tm mos=",a)')           bool2string(set%pr_tmmos)
@@ -402,6 +416,7 @@ subroutine write_set_write(ictrl)
    write(ictrl,'(3x,"wiberg=",a)')           bool2string(set%pr_wiberg)
    write(ictrl,'(3x,"wbo fragments=",a)')    bool2string(set%pr_wbofrag)
    write(ictrl,'(3x,"dipole=",a)')           bool2string(set%pr_dipole)
+   write(ictrl,'(3x,"quadrupole=",a)')       bool2string(set%pr_quadrupole)
    write(ictrl,'(3x,"charges=",a)')          bool2string(set%pr_charges)
    write(ictrl,'(3x,"mulliken=",a)')         bool2string(set%pr_mulliken)
    write(ictrl,'(3x,"orbital energies=",a)') bool2string(set%pr_eig)
@@ -1404,6 +1419,8 @@ subroutine set_write(env,key,val)
    logical,save :: set29 = .true.
    logical,save :: set30 = .true.
    logical,save :: set31 = .true.
+   logical,save :: set32 = .true.
+   logical,save :: set33 = .true.
    select case(key)
    case default ! do nothing
       call env%warning("the key '"//key//"' is not recognized by write",source)
@@ -1437,72 +1454,78 @@ subroutine set_write(env,key,val)
    case('dipole')
       if (getValue(env,val,ldum).and.set9)  set%pr_dipole = ldum
       set9 = .false.
-   case('charges')
-      if (getValue(env,val,ldum).and.set10) set%pr_charges = ldum
+   case('quadrupole')
+      if (getValue(env,val,ldum).and.set10)  set%pr_quadrupole = ldum
       set10 = .false.
-   case('mulliken')
-      if (getValue(env,val,ldum).and.set11) set%pr_mulliken = ldum
+   case('charges')
+      if (getValue(env,val,ldum).and.set11) set%pr_charges = ldum
       set11 = .false.
-   case('orbital energies')
-      if (getValue(env,val,ldum).and.set12) set%pr_eig = ldum
+   case('mulliken')
+      if (getValue(env,val,ldum).and.set12) set%pr_mulliken = ldum
       set12 = .false.
-   case('gridfile', 'grid file')
-       if (set13) set%esp_gridfile = val
+   case('orbital energies')
+      if (getValue(env,val,ldum).and.set13) set%pr_eig = ldum
       set13 = .false.
-   case('stm')
-      if (getValue(env,val,ldum).and.set14) set%pr_stm = ldum
+   case('gridfile', 'grid file')
+       if (set14) set%esp_gridfile = val
       set14 = .false.
-   case('gbw')
-      if (getValue(env,val,ldum).and.set15) set%pr_gbw = ldum
+   case('gridpoints')
+      if (getValue(env,val,idum).and.set15) set%esp_nang = idum
       set15 = .false.
-   case('tm mos')
-      if (getValue(env,val,ldum).and.set16) set%pr_tmmos = ldum
+   case('stm')
+      if (getValue(env,val,ldum).and.set16) set%pr_stm = ldum
       set16 = .false.
-   case('tm basis')
-      if (getValue(env,val,ldum).and.set17) set%pr_tmbas = ldum
+   case('gbw')
+      if (getValue(env,val,ldum).and.set17) set%pr_gbw = ldum
       set17 = .false.
-   case('json')
-      if (getValue(env,val,ldum).and.set18) set%pr_json = ldum
+   case('tm mos')
+      if (getValue(env,val,ldum).and.set18) set%pr_tmmos = ldum
       set18 = .false.
-   case('distances')
-      if (getValue(env,val,ldum).and.set19) set%pr_distances = ldum
+   case('tm basis')
+      if (getValue(env,val,ldum).and.set19) set%pr_tmbas = ldum
       set19 = .false.
-   case('angles')
-      if (getValue(env,val,ldum).and.set20) set%pr_angles = ldum
+   case('json')
+      if (getValue(env,val,ldum).and.set20) set%pr_json = ldum
       set20 = .false.
-   case('torsions')
-      if (getValue(env,val,ldum).and.set21) set%pr_torsions = ldum
+   case('distances')
+      if (getValue(env,val,ldum).and.set21) set%pr_distances = ldum
       set21 = .false.
-   case('final struct')
-      if (getValue(env,val,ldum).and.set22) set%pr_finalstruct = ldum
+   case('angles')
+      if (getValue(env,val,ldum).and.set22) set%pr_angles = ldum
       set22 = .false.
-   case('geosum')
-      if (getValue(env,val,ldum).and.set23) set%pr_geosum = ldum
+   case('torsions')
+      if (getValue(env,val,ldum).and.set23) set%pr_torsions = ldum
       set23 = .false.
-   case('moments','inertia')
-      if (getValue(env,val,ldum).and.set24) set%pr_moments = ldum
+   case('final struct')
+      if (getValue(env,val,ldum).and.set24) set%pr_finalstruct = ldum
       set24 = .false.
-   case('modef')
-      if (getValue(env,val,ldum).and.set25) set%pr_modef = ldum
+   case('geosum')
+      if (getValue(env,val,ldum).and.set25) set%pr_geosum = ldum
       set25 = .false.
-   case('wbo fragments')
-      if (getValue(env,val,ldum).and.set26) set%pr_wbofrag = ldum
+   case('moments','inertia')
+      if (getValue(env,val,ldum).and.set26) set%pr_moments = ldum
       set26 = .false.
-   case('output file')
-      if (set27) set%property_file = val
+   case('modef')
+      if (getValue(env,val,ldum).and.set27) set%pr_modef = ldum
       set27 = .false.
-   case('fod population')
-      if (getValue(env,val,ldum).and.set28) set%pr_fod_pop = ldum
+   case('wbo fragments')
+      if (getValue(env,val,ldum).and.set28) set%pr_wbofrag = ldum
       set28 = .false.
-   case('gbsa')
-      if (getValue(env,val,ldum).and.set29) set%pr_gbsa = ldum
+   case('output file')
+      if (set29) set%property_file = val
       set29 = .false.
-   case('vib_normal_modes', 'nmtm')
-      if (getValue(env,val,ldum).and.set30) set%pr_nmtm = ldum
+   case('fod population')
+      if (getValue(env,val,ldum).and.set30) set%pr_fod_pop = ldum
       set30 = .false.
-   case('hessian.out')
-      if (getValue(env,val,ldum).and.set31) set%pr_dftbp_hessian_out = ldum
+   case('gbsa')
+      if (getValue(env,val,ldum).and.set31) set%pr_gbsa = ldum
       set31 = .false.
+   case('vib_normal_modes', 'nmtm')
+      if (getValue(env,val,ldum).and.set32) set%pr_nmtm = ldum
+      set32 = .false.
+   case('hessian.out')
+      if (getValue(env,val,ldum).and.set33) set%pr_dftbp_hessian_out = ldum
+      set33 = .false.
    end select
 end subroutine set_write
 
@@ -2228,6 +2251,7 @@ subroutine set_md(env,key,val)
    logical,save :: set11= .true.
    logical,save :: set12= .true.
    logical,save :: set13= .true.
+   logical,save :: set14= .true.
    select case(key)
    case default ! do nothing
       call env%warning("the key '"//key//"' is not recognized by md",source)
@@ -2305,6 +2329,9 @@ subroutine set_md(env,key,val)
    case('forcewrrestart')
       if (getValue(env,val,ldum).and.set13) set%forcewrrestart = ldum
       set13 = .false.
+   case('shakeprint')
+      if (getValue(env,val,ldum).and.set14) set%shake_print = ldum
+      set14 = .false.
    end select
 end subroutine set_md
 
@@ -2379,9 +2406,12 @@ subroutine set_hess(env,key,val)
    select case(key)
    case default ! do nothing
       call env%warning("the key '"//key//"' is not recognized by hess",source)
+   case('element mass','modify mass','isotope','scale mass')
+      call colon_only_error(env,'hess',key,val,source)
    case('sccacc')
-      if (getValue(env,val,ddum).and.set1) set%accu_hess = ddum
-      set1 = .false.
+      if (getValue(env,val,ddum)) then
+         if (.not.allocated(set%accu_hess)) set%accu_hess = ddum
+      end if
    case('step')
       if (getValue(env,val,ddum).and.set2) set%step_hess = ddum
       set2 = .false.
@@ -2414,6 +2444,8 @@ subroutine set_reactor(env,key,val)
    select case(key)
    case default ! do nothing
       call env%warning("the key '"//key//"' is not recognized by reactor",source)
+   case('atoms')
+      call colon_only_error(env,'reactor',key,val,source)
    case('kpush')
       if (getValue(env,val,ddum).and.set1) set%reactset%kpush = ddum
       set1 = .false.
@@ -2720,6 +2752,8 @@ subroutine set_fix(env,key,val)
    select case(key)
    case default ! do nothing
       call env%warning("the key '"//key//"' is not recognized by fix",source)
+   case('elements','atoms','free','freeze','shake')
+      call colon_only_error(env,'fix',key,val,source)
    case('freeze frequency')
       if (getValue(env,val,ddum).and.set1) freezeset%fc = ddum
       set1 = .false.
@@ -2746,6 +2780,9 @@ subroutine set_constr(env,key,val)
    select case(key)
    case default ! do nothing
       call env%warning("the key '"//key//"' is not recognized by constrain",source)
+   case('elements','atoms','free','DISTANCE','ANGLE','DIHEDRAL','distance', &
+         & 'angle','dihedral','center','cma','cma interface','z')
+      call colon_only_error(env,'constrain',key,val,source)
    case('force constant')
       if (getValue(env,val,ddum).and.set1) fcconstr = ddum
       set1 = .false.
@@ -2796,6 +2833,8 @@ subroutine set_metadyn(env,key,val)
    select case(key)
    case default ! do nothing
       call env%warning("the key '"//key//"' is not recognized by metadyn",source)
+   case('atoms','bias atoms','bias elements','modify factor','scale factor')
+      call colon_only_error(env,'metadyn',key,val,source)
    case('save')
       if (getValue(env,val,idum).and.set1) metaset%maxsave = idum
       set1 = .false.
@@ -2847,6 +2886,8 @@ subroutine set_path(env,key,val)
    select case(key)
    case default ! do nothing
       call env%warning("the key '"//key//"' is not recognized by path",source)
+   case('atoms')
+      call colon_only_error(env,'path',key,val,source)
    case('nrun')
       if (getValue(env,val,idum).and.set1) set%pathset%nrun = idum
       set1 = .false.
@@ -2898,6 +2939,9 @@ subroutine set_scan(env,key,val)
    select case(key)
    case default ! do nothing
       call env%warning("the key '"//key//"' is not recognized by scan",source)
+   case('elements','atoms','DISTANCE','ANGLE','DIHEDRAL','distance','angle', &
+         & 'dihedral','center','cma','cma interface','z')
+      call colon_only_error(env,'scan',key,val,source)
    case('mode')
       if (val.eq.'sequential') then
          scan_mode = p_scan_sequential
@@ -2930,7 +2974,9 @@ subroutine set_wall(env,key,val)
    logical,save :: set8 = .true.
    select case(key)
    case default ! do nothing
-      call env%warning("the key '"//key//"' is not recognized by fix",source)
+      call env%warning("the key '"//key//"' is not recognized by wall",source)
+   case('sphere','ellipsoid','sandwich')
+      call colon_only_error(env,'wall',key,val,source)
    case('potential')
       if (.not.set1) return
       if (val.eq.'polynomial') then
@@ -2998,6 +3044,11 @@ subroutine set_split(env,key,val)
    type(TEnvironment), intent(inout) :: env
    character(len=*),intent(in) :: key
    character(len=*),intent(in) :: val
+   select case(key)
+   case default ! do nothing
+   case('fragment','fragment1','fragment2')
+      call colon_only_error(env,'split',key,val,source)
+   end select
 end subroutine set_split
 
 subroutine set_legacy(env,key,val)
@@ -3069,6 +3120,7 @@ subroutine set_legacy(env,key,val)
    case('mddumpxyz');   call set_md(env,'dump',val)
    case('mdskip');      call set_md(env,'skip',val)
    case('shake');       call set_md(env,'shake',val)
+   case('shakeprint');  call set_md(env,'shakeprint',val)
    case('md_hmass');    call set_md(env,'hmass',val)
    case('tend');        call set_siman(env,'temp',val)
    case('mdstep');      call set_md(env,'step',val)

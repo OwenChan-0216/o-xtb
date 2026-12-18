@@ -270,6 +270,12 @@ available solvents are all solvents that are available for alpb.
 Additionally, the dielectric constant can be set manually.
 .RE
 .sp
+\fB\-\-cpcm, \-\-pcm\fP \fISOLVENT/EPSILON\fP
+.RS 4
+Select ddCPCM (\fB\-\-cpcm\fP) or ddPCM (\fB\-\-pcm\fP) with an ALPB solvent or a
+dielectric constant. Both require \fB\-\-tblite\fP built with ddX support.
+.RE
+.sp
 \fB\-\-cosmo\fP \fISOLVENT/EPSILON\fP
 .RS 4
 domain decomposition conductor\-like screening model (ddCOSMO)
@@ -295,6 +301,11 @@ Database.
 shifts molecule to center of mass and transforms cartesian coordinates
 into the coordinate system of the principle axis (not affected by
 \f(CRisotopes\fP file).
+.RE
+.sp
+\fB\-\-quadrupole\fP
+.RS 4
+requests quadrupole printout
 .RE
 .sp
 \fB\-\-pop\fP
@@ -1540,6 +1551,11 @@ write xtbout.json file
 \fB\-\-citation\fP
 .RS 4
 print citation and terminate
+.RE
+.sp
+\fB\-\-silent, \-s\fP
+.RS 4
+suppress informational output
 .RE
 .sp
 \fB\-\-license\fP

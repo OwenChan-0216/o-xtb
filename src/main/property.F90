@@ -19,8 +19,6 @@
 ! You should have received a copy of the GNU Lesser General Public License
 ! along with xtb.  If not, see <https://www.gnu.org/licenses/>.
 
-! Modified by the o-xtb landscape task suite, 2026.
-
 module xtb_propertyoutput
    use xtb_mctc_accuracy, only: wp
    use xtb_mctc_io, only: stdout
@@ -170,18 +168,18 @@ module xtb_propertyoutput
          & .or. (set%pr_dipole .and. set%gfn_method <= 1) &
          & .or. set%pr_lmo
       if (need_sdq) then
-      allocate (S(basis%nao, basis%nao), dpint(3, basis%nao, basis%nao), &
-         & qpint(6, basis%nao, basis%nao), source=0.0_wp)
+         allocate (S(basis%nao, basis%nao), dpint(3, basis%nao, basis%nao), &
+            & qpint(6, basis%nao, basis%nao), source=0.0_wp)
 #ifdef XTB_GPU
-      call sdqint_gpu(xtbData%nShell, xtbData%hamiltonian%angShell, mol%n, mol%at, &
-         &        basis%nbf, basis%nao, mol%xyz, trans, intcut, &
-         &        basis%caoshell, basis%saoshell, basis%nprim, basis%primcount, &
-         &        basis%alp, basis%cont, S, dpint, qpint)
+         call sdqint_gpu(xtbData%nShell, xtbData%hamiltonian%angShell, mol%n, mol%at, &
+            &        basis%nbf, basis%nao, mol%xyz, trans, intcut, &
+            &        basis%caoshell, basis%saoshell, basis%nprim, basis%primcount, &
+            &        basis%alp, basis%cont, S, dpint, qpint)
 #else
-      call sdqint(xtbData%nShell, xtbData%hamiltonian%angShell, mol%n, mol%at, &
-         &        basis%nbf, basis%nao, mol%xyz, intcut, &
-         &        basis%caoshell, basis%saoshell, basis%nprim, basis%primcount, &
-         &        basis%alp, basis%cont, S, dpint, qpint)
+         call sdqint(xtbData%nShell, xtbData%hamiltonian%angShell, mol%n, mol%at, &
+            &        basis%nbf, basis%nao, mol%xyz, intcut, &
+            &        basis%caoshell, basis%saoshell, basis%nprim, basis%primcount, &
+            &        basis%alp, basis%cont, S, dpint, qpint)
 #endif
       end if
 
@@ -257,7 +255,8 @@ module xtb_propertyoutput
          end if
          emo = wfx%emo * evtoau
          focc = wfx%focca + wfx%foccb
-         call printmold(mol%n, basis%nao, basis%nbf, mol%xyz, mol%at, C, emo, focc, 2.0_wp, basis)
+         call printmold(mol%n, basis%nao, basis%nbf, mol%xyz, mol%at, C, emo, focc, 2.0_wp, basis, &
+            & 'molden.input', '')
          write (iunit, '(/,"MOs/occ written to file <molden.input>",/)')
          deallocate (C, focc, emo)
       end if
@@ -292,6 +291,7 @@ module xtb_propertyoutput
 
 
    subroutine tblite_property(iunit, env, wfx, calc, mol, res)
+      use mctc_env, only : error_type
       use mctc_io, only : structure_type
       use xtb_setparam
       use xtb_type_molecule, only: TMolecule, assignment(=)
@@ -303,6 +303,8 @@ module xtb_propertyoutput
 #if WITH_TBLITE
       use tblite_output_ascii, only : ascii_levels, ascii_atomic_charges, &
          & ascii_dipole_moments, ascii_quadrupole_moments
+      use tblite_io_molden, only : save_molden
+      use tblite_wavefunction_type, only : wavefunction_type
 #endif
 
       implicit none
@@ -322,9 +324,11 @@ module xtb_propertyoutput
 
 #if WITH_TBLITE
       type(structure_type) :: struc
-      integer :: ifile
+      integer :: ifile, imo
       real(wp) :: dip
-      real(wp), allocatable :: wbo(:, :), dpmom(:), qpmom(:)
+      real(wp), allocatable :: wbo(:, :, :), dpmom(:), qpmom(:)
+      type(error_type), allocatable :: error
+      type(wavefunction_type) :: wfn_loc
 
       struc = mol
 
@@ -335,24 +339,29 @@ module xtb_propertyoutput
       end if
 
       ! Mulliken charges
-      if (set%pr_mulliken) then
+      if (set%pr_mulliken .and. .not. set%silent) then
          call ascii_atomic_charges(iunit, 0, struc, wfx%tblite%qat(:, 1))
       end if
-      if (set%pr_charges) then
+      if (set%pr_charges .and. .not. set%ceasefiles) then
          call open_file(ifile, 'charges', 'w')
          call print_charges(ifile, struc%nat, wfx%tblite%qat(:, 1))
          call close_file(ifile)
       end if
 
       ! Wiberg-Mayer bond orders
-      if (set%pr_wiberg) then
+      if (set%pr_wiberg .and. .not. set%silent) then
          call res%tblite_results%dict%get_entry("bond-orders", wbo)
-         call open_file(ifile, 'wbo', 'w')
-         call print_wbofile(ifile, struc%nat, wbo, 0.1_wp)
-         call close_file(ifile)
-         call print_wiberg(iunit, struc%nat, struc%num, mol%sym, wbo, 0.1_wp)
+         if (.not. set%ceasefiles) then
+            call open_file(ifile, 'wbo', 'w')
+            call print_wbofile(ifile, struc%nat, wbo(:, :, 1), 0.1_wp)
+            call close_file(ifile)
+         end if
+         if (.not. set%silent) then
+            call print_wiberg(iunit, struc%nat, struc%num(mol%id), mol%sym, &
+               & wbo(:, :, 1), 0.1_wp)
 
-         call checkTopology(iunit, mol, wbo, 1)
+            call checkTopology(iunit, mol, wbo(:, :, 1), 1)
+         end if
       end if
 
       ! Fragment-resolved Wiberg-Mayer bond orders
@@ -360,23 +369,54 @@ module xtb_propertyoutput
          if (.not. allocated(wbo)) then
             call res%tblite_results%dict%get_entry("bond-orders", wbo)
          end if
-         call print_wbo_fragment(iunit, struc%nat, struc%num, wbo, 0.1_wp)
+         call print_wbo_fragment(iunit, struc%nat, struc%num, wbo(:, :, 1), 0.1_wp)
       end if
       write (iunit, '(a)')
 
-      ! Multipole moments
-      if (set%pr_dipole) then
+      ! Molden file
+      if (set%pr_molden_input) then
+         call save_molden("molden.input", struc, calc%tblite%bas, wfx%tblite, error)
+         if (allocated(error)) then
+            call env%error("Error writing molden file: "//error%message)
+            return
+         end if
+         write (iunit, '(/,"MOs/occ written to file <molden.input>",/)')
+
+         if (set%pr_lmo) then
+            wfn_loc = wfx%tblite
+            call res%tblite_results%dict%get_entry("localized-orbitals", wfn_loc%coeff)
+            if (allocated(wfn_loc%coeff)) then
+               ! Localized orbitals have no orbital energies, use the orbital index
+               do imo = 1, size(wfn_loc%emo, 1)
+                  wfn_loc%emo(imo, :) = real(imo, wp)
+               end do
+               call save_molden("molden-lmo.input", struc, calc%tblite%bas, &
+                  & wfn_loc, error, title="Foster-Boys localized orbitals")
+               if (allocated(error)) then
+                  call env%error("Error writing localized MO molden file: "//error%message)
+                  return
+               end if
+               write (iunit, '(/,"Localized MOs written to file <molden-lmo.input>",/)')
+            else
+               call env%warning("Localized orbitals not available, skipping molden-lmo.input")
+            end if
+         end if
+      end if
+
+      ! Dipole moments
+      if (set%pr_dipole .and. .not. set%silent) then
          call res%tblite_results%dict%get_entry("molecular-dipole", dpmom)
          call ascii_dipole_moments(iunit, 1, struc, wfx%tblite%dpat(:, :, 1), dpmom)
          dip = norm2(dpmom)
          write (iunit, '(4x,"Total dipole moment (a.u. / Debye):",2f9.4)') &
                & dip, dip * autod
          write (iunit, '(a)')
+      end if
 
-         if (calc%tblite%method == "gfn2") then
-            call res%tblite_results%dict%get_entry("molecular-quadrupole", qpmom)
-            call ascii_quadrupole_moments(iunit, 1, struc, wfx%tblite%qpat(:, :, 1), qpmom)
-         end if
+      ! Quadrupole moments (available for all methods in tblite)
+      if (set%pr_quadrupole .and. .not. set%silent) then
+         call res%tblite_results%dict%get_entry("molecular-quadrupole", qpmom)
+         call ascii_quadrupole_moments(iunit, 1, struc, wfx%tblite%qpat(:, :, 1), qpmom)
       end if
 #else 
       call env%error("Compiled without support for tblite library")
@@ -748,11 +788,7 @@ module xtb_propertyoutput
       allocate (molvec(mol%n), source=0)
       allocate (xyz0(3, mol%n), h(3 * mol%n, 3 * mol%n), bond(mol%n, mol%n), cn(mol%n), source=0.0_wp)
 
-      if (res%linear) then
-         write (iunit, '(1x,a)') 'vibrational frequencies (cm⁻¹)'
-      else
-         write (iunit, '(1x,a)') 'projected vibrational frequencies (cm⁻¹)'
-      end if
+      write (iunit, '(1x,a)') 'projected vibrational frequencies (cm⁻¹)'
       call PREIGF(iunit, res%freq, res%n3true)
 
       write (iunit, '(1x,a)') 'reduced masses (amu)'
@@ -1405,6 +1441,11 @@ module xtb_propertyoutput
          write (iunit, intfmt) "rotational number", int(symnum)
          write (iunit, dblfmt) "scaling factor   ", scale_factor, "    "
          write (iunit, dblfmt) "rotor cutoff     ", set%thermo_sthr, "cm⁻¹"
+         if (set%thermo_sthr > 0.0_wp) then
+            write (iunit, chrfmt) "entropy treatment", "mRRHO"
+         else
+            write (iunit, chrfmt) "entropy treatment", "RRHO"
+         end if
          write (iunit, dblfmt) "imag. cutoff     ", ithr, "cm⁻¹"
          write (iunit, '(10x,":",49("."),":")')
       end if
@@ -1458,6 +1499,20 @@ module xtb_propertyoutput
       write (iunit, outfmt) "G(RRHO) w/o ZPVE  ", gtot - zp, "Eh  "
       write (iunit, outfmt) "G(RRHO) contrib.  ", gtot, "Eh  "
       write (iunit, '(9x,53(":"))')
+
+      if (set%thermo_sthr > 0.0_wp) then
+         write (iunit, '(a)')
+         write (iunit, '(10x,a)') "Note: G(RRHO) includes mRRHO vibrational treatment."
+         write (iunit, '(10x,a)') "      For conventional RRHO, set sthr=0.0 in $thermo in xcontrol."
+         write (iunit, '(10x,a)') "      Ref.: S. Grimme, Chem. Eur. J. 2012, 18, 9955-9964."
+         write (iunit, '(10x,a)') "      DOI: 10.1002/chem.201200497"
+      else if (set%thermo_sthr < 0.0_wp) then
+         write (iunit, '(a)')
+         write (iunit, '(10x,a)') "Warning: negative sthr disables mRRHO; RRHO is used."
+         write (iunit, '(10x,a)') "         Use a positive value for sthr in $thermo in xcontrol for mRRHO."
+         write (iunit, '(10x,a)') "         Ref.: S. Grimme, Chem. Eur. J. 2012, 18, 9955-9964."
+         write (iunit, '(10x,a)') "         DOI: 10.1002/chem.201200497"
+      end if
 
    end subroutine print_thermo
 
@@ -1607,7 +1662,12 @@ subroutine print_orbital_eigenvalues(iunit, wfn, range)
 
    minorb = max(wfn%ihomoa - (range + 1), 1)
    maxorb = min(wfn%ihomoa + range, wfn%nao)
-   gap = wfn%emo(wfn%ihomoa + 1) - wfn%emo(wfn%ihomoa)
+   ! The gap is undefined without occupied or virtual orbitals
+   if (wfn%ihomoa > 0 .and. wfn%ihomoa < wfn%nao) then
+      gap = wfn%emo(wfn%ihomoa + 1) - wfn%emo(wfn%ihomoa)
+   else
+      gap = 0.0_wp
+   end if
 
    write (iunit, '(a)')
    write (iunit, '(a10,a14,a21,a21)') "#", "Occupation", "Energy/Eh", "Energy/eV"

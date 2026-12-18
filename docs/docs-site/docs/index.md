@@ -1,6 +1,6 @@
 # o-xtb
 
-**o-xtb** is a fork of [xTB 6.7.1](https://github.com/grimme-lab/xtb) that adds a
+**o-xtb** is a fork of [xTB 6.8.0](https://github.com/grimme-lab/xtb) that adds a
 complete **potential energy surface (PES) task suite** on top of the GFN2-xTB
 semiempirical engine.  The xTB engine itself is unchanged; the suite is an
 additional layer of tasks written in Fortran under `src/landscape/`.
@@ -15,13 +15,13 @@ deliberately **not** renamed.
 | Number | Meaning |
 |---|---|
 | **o-xtb 0.4.0** | the product version of this fork |
-| **xTB 6.7.1** | the engine version this fork tracks |
+| **xTB 6.8.0** | the engine version this fork tracks |
 
 Both are printed by the startup banner:
 
 ```text
  * OxTB version 0.4.0 *
- * xTB version 6.7.1 *
+ * xTB version 6.8.0 *
 ```
 
 The banner also prints the commit the binary was built from.  A run started

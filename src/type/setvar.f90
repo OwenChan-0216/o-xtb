@@ -153,7 +153,7 @@ module xtb_type_setvar
 !! ------------------------------------------------------------------------
    type :: hessian_setvar
 !     SCC accuracy level in Hessian runs
-      real(wp) :: accu_hess = 0.3_wp
+      real(wp), allocatable :: accu_hess
 !     Cartesian displacement increment for numerical Hessian
       real(wp) :: step_hess = 0.005_wp
    end type hessian_setvar
@@ -198,6 +198,8 @@ module xtb_type_setvar
 !     or all bonds (=2) or user defined bonds (=3)
       integer  :: shake_mode = 2
       logical  :: shake_md = .true.
+!     write SHAKE constraint forces to xtb.shake every MD step
+      logical  :: shake_print = .false.
       logical  :: xhonly = .true.
       logical  :: honly = .false.
 !     SCC accuracy level in MD. Every 10th step the SCC is properly converged
