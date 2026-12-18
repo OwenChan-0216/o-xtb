@@ -146,6 +146,7 @@ module xtb_prog_main
 contains
 
    subroutine xtbMain(env, argParser)
+      use xtb_optimizer, only: get_optthr
 
       !> Source of errors in the main program unit
       character(len=*), parameter :: source = "prog_main"
@@ -216,6 +217,7 @@ contains
 !! ------------------------------------------------------------------------
       logical :: struc_conversion_done = .false.
       logical :: anyopt, anyhess
+      logical :: tblite_backend ! GFN-xTB methods are evaluated with tblite
       ! logical for checking whether ODLR approximation can be used
       logical :: odlr_valid
 
@@ -256,6 +258,7 @@ contains
       logical :: exist
       logical :: lgrad, restart
       logical :: copycontrol
+      character(len=32) :: acc_str
       logical :: newreader
       logical :: strict
       logical :: exitRun
@@ -306,6 +309,13 @@ contains
          & restart, gsolvstate, strict, copycontrol, coffee, printTopo, oniom, dipro, tblite, lset, &
          & lsset, lvset, ltset, lircset, landscape_native_engine, acc_was_set)
 
+      ! ONIOM evaluates its GFN-xTB methods with tblite, independent of the flag order
+      if (allocated(oniom%second_arg) .and. set%tblite) then
+         set%mode_extrun = p_ext_oniom
+         set%oniom_settings%tblite = .true.
+      end if
+      tblite_backend = set%mode_extrun == p_ext_tblite &
+         & .or. (set%mode_extrun == p_ext_oniom .and. set%oniom_settings%tblite)
 
       ! No solvation available for PTB!
       if (set%mode_extrun == p_ext_ptb) then
@@ -315,8 +325,16 @@ contains
       end if
 
       ! Spin-polarization is only available in the tblite library
-      if (set%mode_extrun /= p_ext_tblite .and. tblite%spin_polarized) then
+      if (.not. tblite_backend .and. tblite%spin_polarized) then
          call env%error("Spin-polarization is only available with the tblite library! Try --tblite", source)
+      end if
+
+      ! CPCM and PCM solvation models are only available in the tblite library
+      if (.not. tblite_backend .and. allocated(tblite%solvation)) then
+         if (tblite%solvation%solvation_model == "cpcm" &
+            & .or. tblite%solvation%solvation_model == "pcm") then
+            call env%error("CPCM and PCM solvation models are only available with the tblite library! Try --tblite", source)
+         end if
       end if
 
       ! If hessian (or ohess or bhess) is requested in combination with PTB, conduct GFN2-xTB + PTB hessian
@@ -416,6 +434,26 @@ contains
 
       call env%checkpoint("Reading '"//xcontrol//"' failed")
 
+      if (.not. set%acc_set) then
+         select case (set%runtyp)
+         case (p_run_opt, p_run_ohess, p_run_bhess, p_run_metaopt)
+            call get_optthr(1, set%optset%optlev, er, el, idum, set%acc)
+            tblite%accuracy = set%acc
+         case (p_run_hess)
+            call get_optthr(1, p_olev_tight, er, el, idum, set%acc)
+            tblite%accuracy = set%acc
+         end select
+      end if
+
+      ! If --acc was explicitly supplied, or --ohess/--bhess selected a level
+      ! tighter than tight, and the input did not provide its own $hess sccacc,
+      ! use set%acc for numerical Hessian displacements.
+      if ((set%acc_set .or. ((set%runtyp == p_run_ohess .or. set%runtyp == p_run_bhess) &
+            & .and. set%acc < 0.2_wp)) .and. .not. allocated(set%accu_hess)) then
+         write(acc_str, '(g0)') set%acc
+         call set_hess(env, 'sccacc', trim(acc_str))
+      end if
+
       ! ------------------------------------------------------------------------
       ! read dot-Files before reading the rc and after reading the xcontrol
       ! Total molecular charge
@@ -448,7 +486,7 @@ contains
 
       ! efield read: tblite or gfnff and PTB only
       if (set%mode_extrun == p_ext_gfnff .or. set%mode_extrun == p_ext_ptb &
-         & .or. set%mode_extrun == p_ext_tblite) then
+         & .or. tblite_backend) then
          call open_file(ich, '.EFIELD', 'r')
          if (ich /= -1) then
             call getline(ich, cdum, iostat=err)
@@ -457,7 +495,7 @@ contains
             else
                call set_efield(env, cdum)
                ! Take electric field from file also for tblite if not already present
-               if (set%mode_extrun == p_ext_tblite .and. .not.allocated(tblite%efield)) then
+               if (tblite_backend .and. .not.allocated(tblite%efield)) then
                   allocate(tblite%efield(3))
                   tblite%efield = set%efield
                end if
@@ -468,7 +506,7 @@ contains
 
       ! If EFIELD is not zero when using xtb, print a warning
       if (((set%mode_extrun /= p_ext_ptb) .and. (set%mode_extrun /= p_ext_gfnff) &
-         & .and. (set%mode_extrun /= p_ext_tblite)) &
+         & .and. .not. tblite_backend) &
          & .and. (sum(abs(set%efield)) /= 0.0_wp)) then
          call env%terminate("External electric field is not zero ('--efield' or file '.EFIELD'), &
             & but only supported via tblite or for GFN-FF and PTB")
@@ -621,7 +659,7 @@ contains
          if (mol%npbc > 0) then
             call env%error(trim(lruntyp_flag)//" runs the landscape suite, which "//&
                & "does not support periodic boundary conditions: use --opt --method "//&
-               & "ancopt for the native ANCopt (pbc_lbfgs / GFN-FF periodic) "//&
+               & "pbc_lbfgs for native GFN-FF periodic "//&
                & "optimisation", source)
          end if
          if (set%xcontrol_supplied) then
@@ -838,7 +876,9 @@ contains
          else
             ! Restricted open-shell case
             if (mol%uhf /= 0) then
-               call env%terminate("Assigned number of unpaired electrons (flag '--uhf <int>' or <int> in file '.UHF') is not consistent with the total number of electrons")
+               call env%terminate("Assigned number of unpaired electrons "// &
+                  & "(flag '--uhf <int>' or <int> in file '.UHF') is not consistent"// &
+                  & " with the total number of electrons")
             end if
             chk%wfn%nopen = mod(int(chk%wfn%nel), 2)
          end if 
@@ -902,7 +942,7 @@ contains
          ipeashift = calc%xtbData%ipeashift
       type is (TTBLiteCalculator)
          if (restart) then
-            call loadRestart(env, chk, 'xtbrestart', exist)
+            call loadRestart(env, chk, mol, 'xtbrestart', exist)
             if (exist) write (env%unit, "(a)") "Wavefunction read from restart file"
          end if
          ipeashift = calc%ipeashift
@@ -915,9 +955,15 @@ contains
             if (restart) then ! only in first run
                call readRestart(env, chk%wfn, 'xtbrestart', mol%n, mol%at, set%gfn_method, exist, .true.)
             end if
+         type is (TTBLiteCalculator)
+            call newTBLiteWavefunction(env, mol, xtb, chk)
+            if (restart) then ! only in first run
+               call loadRestart(env, chk, mol, 'xtbrestart', exist)
+               if (exist) write (env%unit, "(a)") "Wavefunction read from restart file"
+            end if
          end select
          if (.not. set%oniom_settings%fixed_chrgs) then
-            set%oniom_settings%innerchrg = calculateCharge(calc, env, mol, chk)
+            set%oniom_settings%innerchrg = calculateCharge(calc, env, mol, chk, exist)
          end if
          if (.not. set%oniom_settings%fixed_spin) then
             set%oniom_settings%innerspin = mol%uhf
@@ -1092,19 +1138,13 @@ contains
       ! input geometry (review HIGH-1 of stage 3b, regression of stage 3a).
       if (anyopt .and. .not. landscape_is_suite_run(set%runtyp, landscape_native_engine)) then
 
-         if (mol%npbc > 0 .and. (set%mode_extrun == p_ext_gfnff &
-                 & .or. set%mode_extrun == p_ext_mcgfnff)) then  ! if(npbc)
-            deallocate (set%opt_engine)
-            call set_opt(env, 'engine', 'pbc_lbfgs')  ! use lbfgs
-         end if
-
          ! start optimization timer !
          call start_timing(3)
 
          ! calculation !
          call geometry_optimization &
             &     (env, mol, chk, calc, &
-        &      egap,set%etemp,set%maxscciter,set%optset%maxoptcycle,etot,g,sigma,set%optset%optlev,.true.,.false.,murks, iter_needed)
+        &      egap,set%etemp,set%maxscciter,set%optset%maxoptcycle,etot,g,sigma,set%optset%optlev,.true.,.false.,murks, iter_needed, res)
 
          ! save results !
          res%e_total = etot
@@ -1438,7 +1478,12 @@ contains
 
       ! reset the gap, since it is currently not updated in ancopt and numhess
       if (allocated(chk%wfn%emo)) then
-         res%hl_gap = chk%wfn%emo(chk%wfn%ihomo + 1) - chk%wfn%emo(chk%wfn%ihomo)
+         ! The gap is undefined without occupied or virtual orbitals
+         if (chk%wfn%ihomo > 0 .and. chk%wfn%ihomo < size(chk%wfn%emo)) then
+            res%hl_gap = chk%wfn%emo(chk%wfn%ihomo + 1) - chk%wfn%emo(chk%wfn%ihomo)
+         else
+            res%hl_gap = 0.0_wp
+         end if
       end if
 
       ! CPCM-X post-SCF solvation
@@ -2084,6 +2129,10 @@ contains
             set%verbose = .true.
             set%veryverbose = .true.
 
+         case ('-s', '--silent')
+            set%verbose = .false.
+            set%silent = .true.
+
          case ('--define')
             call set_define
 
@@ -2207,7 +2256,10 @@ contains
                   ! line", so the accuracy derived from the convergence level
                   ! stays in force; an accepted one wins over it (CLI redesign
                   ! section 3.5, R5).
-                  if (.not. allocated(landscape_acc_value)) acc_was_set = .true.
+                  if (.not. allocated(landscape_acc_value)) then
+                     acc_was_set = .true.
+                     set%acc_set = .true.
+                  end if
                end if
                tblite%accuracy = set%acc
             else
@@ -2339,6 +2391,7 @@ contains
          case ('--tblite')
             if (get_xtb_feature('tblite')) then
                call set_exttyp('tblite')
+               set%tblite = .true.
             else
                call env%error("Compiled without support for tblite library", source)
                return
@@ -2474,6 +2527,9 @@ contains
 
          case ('--dipole')
             call set_write(env, 'dipole', 'true')
+
+         case ('--quadrupole')
+            call set_write(env, 'quadrupole', 'true')
 
          case ('--wbo')
             call set_write(env, 'wiberg', 'true')
@@ -2620,38 +2676,52 @@ contains
                call env%error("No solvent name or dielectric constant provided for GB.", source)
             end if
 
-         case ('--cosmo', '--tmcosmo')
+         case ('--cosmo', '--cpcm', '--pcm', '--tmcosmo')
             call args%nextArg(sec)
             if (allocated(sec)) then
-               call set_gbsa(env, 'solvent', sec)
-               call set_gbsa(env, flag(3:), 'true')
+               if (flag == "--tmcosmo" .or. flag == "--cosmo") then
+                  call set_gbsa(env, 'solvent', sec)
+                  call set_gbsa(env, flag(3:), 'true')
+               end if
                ! Add solvation model also to tblite input
-               if (.not. allocated(tblite%solvation)) then
-                  allocate(tblite%solvation)
+               if (flag /= "--tmcosmo") then
+                  if (.not. allocated(tblite%solvation)) then
+                     allocate(tblite%solvation)
+                  end if
+                  if (allocated(tblite%solvation%solvation_model)) then
+                     call env%error("Cannot specify multiple solvation models", source)
+                  end if
+                  ! Select tblite solvation model
+                  if (flag == "--cosmo") then
+                     tblite%solvation%solvation_model = "cosmo"
+                  else if (flag == "--cpcm") then
+                     tblite%solvation%solvation_model = "cpcm"
+                  else if (flag == "--pcm") then
+                     tblite%solvation%solvation_model = "pcm"
+                  end if
+                  tblite%solvation%solvent = sec
                end if
-               if (allocated(tblite%solvation%solvation_model)) then
-                  call env%error("Cannot specify multiple solvation models", source)
-               end if
-               tblite%solvation%solvation_model = "cosmo"
-               tblite%solvation%solvent = sec
                ! Read possible reference state
                call args%nextArg(sec)
                if (allocated(sec)) then
                   if (sec == 'gsolv') then
                      gsolvstate = solutionState%gsolv
-                     tblite%solvation%reference_state = "gsolv"
+                     if (allocated(tblite%solvation)) &
+                        & tblite%solvation%reference_state = "gsolv"
                   else if (sec == 'reference') then
                      gsolvstate = solutionState%reference
-                     tblite%solvation%reference_state = "reference"
+                     if (allocated(tblite%solvation)) &
+                        & tblite%solvation%reference_state = "reference"
                   else if (sec == 'bar1M') then
                      gsolvstate = solutionState%mol1bar
-                     tblite%solvation%reference_state = "bar1M"
+                     if (allocated(tblite%solvation)) &
+                        & tblite%solvation%reference_state = "bar1M"
                   else
                      call env%warning("Unknown reference state '"//sec//"'", source)
                   end if
                end if
             else
-               call env%error("No solvent name provided for COSMO", source)
+               call env%error("No solvent name provided for COSMO/CPCM/PCM", source)
             end if
 
          case ('--cpcmx')

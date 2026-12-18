@@ -832,7 +832,9 @@ subroutine test_extra_zero_modes(error)
    ! the stretch pair on the z axis, the third atom far away and off axis
    xyz(:, 1) = [0.0_wp, 0.0_wp, -0.7_wp]
    xyz(:, 2) = [0.0_wp, 0.0_wp,  0.7_wp]
-   xyz(:, 3) = [2.0_wp, 0.0_wp,  4.0_wp]
+   ! Centre the spectator on the perpendicular bisector: the stretch is
+   ! orthogonal to rigid rotations even in the finite-precision projection.
+   xyz(:, 3) = [2.0_wp, 0.0_wp,  0.0_wp]
    call init(env)
    call init(mol, [character(len=1) :: "H", "H", "H"], xyz)
 

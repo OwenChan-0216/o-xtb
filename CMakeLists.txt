@@ -28,13 +28,13 @@ endif()
 # Setup the o-xtb Project
 project(
   "o-xtb"
-  VERSION "6.7.1" 
+  VERSION "6.8.0"
   LANGUAGES "C" "Fortran"
 )
 
 # Product version of OxTB, i.e. of the command, its banner and `--version`.
 # It is deliberately independent of `PROJECT_VERSION` above: the project
-# version feeds the shared library `VERSION`/`SOVERSION` (`liboxtb.so.6.7.1`,
+# version feeds the shared library `VERSION`/`SOVERSION` (`liboxtb.so.6.8.0`,
 # soname `liboxtb.so.6`), the `libxtb.*` compatibility links and the CMake
 # package version file, i.e. the ABI lineage inherited from upstream xTB, which
 # must not move just because the command grew a product version of its own.
@@ -45,7 +45,7 @@ set(OXTB_PRODUCT_VERSION "0.4.0")
 # symbol prefix of the sources is deliberately not renamed).
 set(XTB_EXE_NAME "oxtb")
 
-# Base name of the installed libraries (`liboxtb.a`, `liboxtb.so.6.7.1`).
+# Base name of the installed libraries (`liboxtb.a`, `liboxtb.so.6.8.0`).
 # The project is still called `o-xtb` and the command still `oxtb`; only the
 # *artifact* name is shortened.  It has to be set explicitly because CMake
 # derives a library name from `${PROJECT_NAME}`, which would produce the
@@ -69,6 +69,13 @@ if(NOT TARGET "mctc-lib::mctc-lib")
   find_package("mctc-lib" REQUIRED)
 endif()
 
+option(WITH_DDX "Enable ddX support through tblite" OFF)
+if(WITH_DDX)
+   set(TBLITE_WITH_DDX ON CACHE BOOL "Enable support for DDX" FORCE)
+endif()
+if(WITH_TBLITE AND (WITH_DDX OR TBLITE_WITH_DDX) AND NOT TARGET "ddx::ddx")
+   find_package("ddx" REQUIRED)
+endif()
 if(NOT TARGET "tblite::tblite" AND WITH_TBLITE)
    find_package("tblite" REQUIRED)
    add_compile_definitions(WITH_TBLITE)
@@ -565,11 +572,7 @@ install(
 )
 
 # -- Targets file
-# -- This makes the project importable from the build directory
-export(
-   EXPORT "${PROJECT_NAME}-targets"
-   FILE "${PROJECT_BINARY_DIR}/${PROJECT_NAME}-targets.cmake"
-)
+# mctc-lib 0.7 exports its installed targets only.
 
 # -- This makes the project importable from the install directory
 install(

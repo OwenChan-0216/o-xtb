@@ -1,7 +1,7 @@
 # o-xtb
 
 `o-xtb` is a fork of the semiempirical extended tight-binding program package
-[`xtb`](https://github.com/grimme-lab/xtb) (version 6.7.1), extended with a
+[`xtb`](https://github.com/grimme-lab/xtb) (version 6.8.0), extended with a
 potential-energy-surface task suite.  The electronic-structure methods, the
 parameter files and the original implementation come from that upstream
 project; this repository adds the `sp`, `opt`, `scan`, `ts`, `freq` and `irc`
@@ -36,7 +36,7 @@ suite task is built on the same xTB calculator (`class(TCalculator)`) and reuses
 its energy, gradient and numerical Hessian, so the underlying GFN methods and
 parameters are unchanged.
 
-Product version `0.4.0`, engine xTB `6.7.1`.
+Product version `0.4.0`, engine xTB `6.8.0`.
 
 Names: the command and the project are `oxtb` / `o-xtb`, but output file names
 keep their historical xTB spellings (`xtbopt.xyz`, `xtbscan.log`,

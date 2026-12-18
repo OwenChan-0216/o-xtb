@@ -338,9 +338,9 @@ if [ -n "${match}" ]; then
    energy="${energy// /}"
 fi
 [ -n "${energy}" ] || { printf 'the single point produced no energy\n' >&2; false; }
-# The reference value of this geometry is -5.065772968305 Eh (measured with
+# The reference value of this geometry is -5.065772971584 Eh (measured with
 # this configuration); the tolerance only absorbs unrelated float noise.
-if ! awk -v e="${energy}" 'BEGIN { d = e + 5.065772968305; if (d < 0) d = -d; exit !(d < 1.0e-6) }'; then
+if ! awk -v e="${energy}" 'BEGIN { d = e + 5.065772971584; if (d < 0) d = -d; exit !(d < 1.0e-6) }'; then
    printf 'single point energy %s is outside the expected range\n' "${energy}" >&2
    false
 fi

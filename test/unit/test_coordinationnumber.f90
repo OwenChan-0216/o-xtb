@@ -30,7 +30,8 @@ subroutine collect_coordinationnumber(testsuite)
 
    testsuite = [ &
       new_unittest("lp-pbc3d", test_ncoord_pbc3d_latticepoints), &
-      new_unittest("lp-pbc3d", test_ncoord_pbc3d_neighbourlist) &
+      new_unittest("lp-pbc3d", test_ncoord_pbc3d_neighbourlist), &
+      new_unittest("d4-consistency", test_ncoord_d4_consistency) &
       ]
 
 end subroutine collect_coordinationnumber
@@ -114,7 +115,7 @@ subroutine test_ncoord_pbc3d_latticepoints(error)
    call check(error, cn(18), 1.0075732171735_wp, thr=thr)
    call check(error, cn(19), 1.0059732047433_wp, thr=thr)
    call check(error, cn(26), 1.0076129647756_wp, thr=thr)
-   call check(error, norm2(dcndr), 1.0111771304250_wp, thr=thr)
+   call check(error, norm2(dcndr), 1.0111770366110_wp, thr=thr)
 
    call getCoordinationNumber(mol, trans, 40.0_wp, cnType%erf, &
       & cn, dcndr, dcndL)
@@ -126,7 +127,7 @@ subroutine test_ncoord_pbc3d_latticepoints(error)
    call check(error, cn(15), 3.9804643916712_wp, thr=thr)
    call check(error, cn(16), 3.9809919526339_wp, thr=thr)
    call check(error, cn(31), 0.9937992456497_wp, thr=thr)
-   call check(error, norm2(dcndr), 0.56981134655575_wp, thr=thr)
+   call check(error, norm2(dcndr), 0.56981129369033_wp, thr=thr)
 
    call getCoordinationNumber(mol, trans, 40.0_wp, cnType%cov, &
       & cn, dcndr, dcndL)
@@ -137,18 +138,18 @@ subroutine test_ncoord_pbc3d_latticepoints(error)
    call check(error, cn(21), 0.9245161490576_wp, thr=thr)
    call check(error, cn(22), 0.9236911432582_wp, thr=thr)
    call check(error, cn(30), 0.9241833212868_wp, thr=thr)
-   call check(error, norm2(dcndr), 0.53663107191832_wp, thr=thr)
+   call check(error, norm2(dcndr), 0.53663102213127_wp, thr=thr)
 
    call getCoordinationNumber(mol, trans, 40.0_wp, cnType%gfn, &
       & cn, dcndr, dcndL)
 
-   call check(error, cn( 3), 1.1819234421527_wp, thr=thr)
-   call check(error, cn( 5), 4.2453004956734_wp, thr=thr)
-   call check(error, cn(10), 3.3142686980438_wp, thr=thr)
-   call check(error, cn(23), 1.0257176118018_wp, thr=thr)
-   call check(error, cn(24), 1.0254266219049_wp, thr=thr)
-   call check(error, cn(32), 1.0249293241088_wp, thr=thr)
-   call check(error, norm2(dcndr), 2.9659913317090_wp, thr=thr)
+   call check(error, cn( 3), 1.1819234352964_wp, thr=thr)
+   call check(error, cn( 5), 4.2453004841264_wp, thr=thr)
+   call check(error, cn(10), 3.3142686826007_wp, thr=thr)
+   call check(error, cn(23), 1.0257176079002_wp, thr=thr)
+   call check(error, cn(24), 1.0254266177338_wp, thr=thr)
+   call check(error, cn(32), 1.0249293194646_wp, thr=thr)
+   call check(error, norm2(dcndr), 2.9659911059113_wp, thr=thr)
 
 end subroutine test_ncoord_pbc3d_latticepoints
 
@@ -237,7 +238,7 @@ subroutine test_ncoord_pbc3d_neighbourlist(error)
    call check(error, cn(18), 1.0075732171735_wp, thr=thr)
    call check(error, cn(19), 1.0059732047433_wp, thr=thr)
    call check(error, cn(26), 1.0076129647756_wp, thr=thr)
-   call check(error, norm2(dcndr), 1.0111771304250_wp, thr=thr)
+   call check(error, norm2(dcndr), 1.0111770366110_wp, thr=thr)
 
    call getCoordinationNumber(mol, neighs, neighList, cnType%erf, &
       & cn, dcndr, dcndL)
@@ -249,7 +250,7 @@ subroutine test_ncoord_pbc3d_neighbourlist(error)
    call check(error, cn(15), 3.9804643916712_wp, thr=thr)
    call check(error, cn(16), 3.9809919526339_wp, thr=thr)
    call check(error, cn(31), 0.9937992456497_wp, thr=thr)
-   call check(error, norm2(dcndr), 0.56981134655575_wp, thr=thr)
+   call check(error, norm2(dcndr), 0.56981129369033_wp, thr=thr)
 
    call getCoordinationNumber(mol, neighs, neighList, cnType%cov, &
       & cn, dcndr, dcndL)
@@ -260,19 +261,70 @@ subroutine test_ncoord_pbc3d_neighbourlist(error)
    call check(error, cn(21), 0.9245161490576_wp, thr=thr)
    call check(error, cn(22), 0.9236911432582_wp, thr=thr)
    call check(error, cn(30), 0.9241833212868_wp, thr=thr)
-   call check(error, norm2(dcndr), 0.53663107191832_wp, thr=thr)
+   call check(error, norm2(dcndr), 0.53663102213127_wp, thr=thr)
 
    call getCoordinationNumber(mol, neighs, neighList, cnType%gfn, &
       & cn, dcndr, dcndL)
 
-   call check(error, cn( 3), 1.1819234421527_wp, thr=thr)
-   call check(error, cn( 5), 4.2453004956734_wp, thr=thr)
-   call check(error, cn(10), 3.3142686980438_wp, thr=thr)
-   call check(error, cn(23), 1.0257176118018_wp, thr=thr)
-   call check(error, cn(24), 1.0254266219049_wp, thr=thr)
-   call check(error, cn(32), 1.0249293241088_wp, thr=thr)
-   call check(error, norm2(dcndr), 2.9659913317090_wp, thr=thr)
+   call check(error, cn( 3), 1.1819234352964_wp, thr=thr)
+   call check(error, cn( 5), 4.2453004841264_wp, thr=thr)
+   call check(error, cn(10), 3.3142686826007_wp, thr=thr)
+   call check(error, cn(23), 1.0257176079002_wp, thr=thr)
+   call check(error, cn(24), 1.0254266177338_wp, thr=thr)
+   call check(error, cn(32), 1.0249293194646_wp, thr=thr)
+   call check(error, norm2(dcndr), 2.9659911059113_wp, thr=thr)
 
 end subroutine test_ncoord_pbc3d_neighbourlist
+
+
+subroutine test_ncoord_d4_consistency(error)
+   use xtb_mctc_accuracy, only : wp
+   use xtb_disp_coordinationnumber, only : getCoordinationNumber, cnType
+   use xtb_disp_ncoord, only : ncoord_d4, ncoord_d3, ncoord_erf, ncoord_gfn
+   use xtb_test_molstock, only : getMolecule
+   use xtb_type_environment, only : TEnvironment, init
+   use xtb_type_molecule, only : TMolecule, len
+   type(error_type), allocatable, intent(out) :: error
+   real(wp), parameter :: thr = 1.0e-12_wp
+   type(TEnvironment) :: env
+   type(TMolecule) :: mol
+   real(wp), allocatable :: cn_ref(:), cn_ncoord(:), dcndr(:, :, :), dcndL(:, :, :)
+   integer :: i
+
+   call init(env)
+   call getMolecule(mol, "mindless01")
+
+   allocate(cn_ref(len(mol)), cn_ncoord(len(mol)), &
+      & dcndr(3, len(mol), len(mol)), dcndL(3, 3, len(mol)))
+
+   call getCoordinationNumber(env, mol, cnType%cov, cn_ref, dcndr, dcndL, cutoff=30.0_wp)
+   call ncoord_d4(mol%n, mol%at, mol%xyz, cn_ncoord, thr=900.0_wp)
+   do i = 1, len(mol)
+      call check(error, cn_ncoord(i), cn_ref(i), thr=thr)
+      if (allocated(error)) return
+   end do
+
+   call getCoordinationNumber(env, mol, cnType%exp, cn_ref, dcndr, dcndL, cutoff=40.0_wp)
+   call ncoord_d3(mol%n, mol%at, mol%xyz, cn_ncoord, thr=1600.0_wp)
+   do i = 1, len(mol)
+      call check(error, cn_ncoord(i), cn_ref(i), thr=thr)
+      if (allocated(error)) return
+   end do
+
+   call getCoordinationNumber(env, mol, cnType%erf, cn_ref, dcndr, dcndL, cutoff=40.0_wp)
+   call ncoord_erf(mol%n, mol%at, mol%xyz, cn_ncoord, thr=1600.0_wp)
+   do i = 1, len(mol)
+      call check(error, cn_ncoord(i), cn_ref(i), thr=thr)
+      if (allocated(error)) return
+   end do
+
+   call getCoordinationNumber(env, mol, cnType%gfn, cn_ref, dcndr, dcndL, cutoff=40.0_wp)
+   call ncoord_gfn(mol%n, mol%at, mol%xyz, cn_ncoord, thr=1600.0_wp)
+   do i = 1, len(mol)
+      call check(error, cn_ncoord(i), cn_ref(i), thr=thr)
+      if (allocated(error)) return
+   end do
+
+end subroutine test_ncoord_d4_consistency
 
 end module test_coordinationnumber

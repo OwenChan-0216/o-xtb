@@ -135,6 +135,9 @@ module xtb_setparam
 
       !> if saturate outer region
       logical :: outer = .false.
+
+      !> evaluate GFN-xTB methods with the tblite library
+      logical :: tblite = .false.
       
       !> log units
       integer:: ilog1, ilog2
@@ -227,6 +230,7 @@ module xtb_setparam
    integer  :: gfn_method = -1
    integer  :: maxscciter = 250
    real(wp) :: acc = 1.0_wp
+   logical  :: acc_set = .false.
    logical  :: newdisp = .true.
    logical  :: solve_scc = .true.
    logical  :: periodic = .false.
@@ -321,6 +325,8 @@ module xtb_setparam
 !  or all bonds (=2) or user defined bonds (=3)
    integer  :: shake_mode = 2
    logical  :: shake_md = .true.
+!  write SHAKE constraint forces to xtb.shake every MD step
+   logical  :: shake_print = .false.
    logical  :: xhonly = .true.
    logical  :: honly = .false.
    logical :: forcewrrestart = .false.
@@ -345,7 +351,7 @@ module xtb_setparam
 
 !! ------------------------------------------------------------------------
 !  SCC accuracy level in Hessian runs
-   real(wp) :: accu_hess = 0.3_wp
+   real(wp), allocatable :: accu_hess
 !  Cartesian displacement increment for numerical Hessian
    real(wp) :: step_hess = 0.005_wp
    ! Scaling factor for the hessian elements
@@ -403,6 +409,7 @@ module xtb_setparam
    character(len=:),allocatable  :: property_file
    logical  :: pr_esp = .false.
    character(len=:),allocatable  :: esp_gridfile
+   integer  :: esp_nang = 86
    character(len=10) :: lmoinfo_fname='xtblmoinfo'
    logical  :: pr_molden_input = .false.
    logical  :: pr_lmo = .false.
@@ -416,6 +423,7 @@ module xtb_setparam
    logical  :: pr_wbofrag = .false.
    logical  :: pr_charges = .true.
    logical  :: pr_dipole = .true.
+   logical  :: pr_quadrupole = .false.
    logical  :: pr_mulliken = .true.
    logical  :: pr_eig = .true.
    logical  :: pr_gbw = .false.
@@ -509,6 +517,7 @@ module xtb_setparam
    integer  :: extcode = 0
    integer  :: extmode = 0
    integer  :: mode_extrun = 1 ! xtb is default
+   logical  :: tblite = .false. ! tblite library requested
 !  integer  :: dummyint ! not used
    integer  :: runtyp = 2 ! SCC by default
    integer  :: elprop = 0 ! dipole by default

@@ -32,25 +32,27 @@ module xtb_tblite_calculator
    use tblite_container, only : container_type
    use tblite_context, only : context_type, context_terminal, escape
    use tblite_external_field, only : electric_field
+   use tblite_features, only : get_tblite_feature
    use tblite_param, only : param_record
    use tblite_post_processing_list, only : add_post_processing, post_processing_list
    use tblite_results, only : results_type
    use tblite_spin, only : spin_polarization, new_spin_polarization
    use tblite_solvation, only : solvation_type, solvation_input, new_solvation, &
       & new_solvation_cds, new_solvation_shift, alpb_input, cds_input, &
-      & shift_input, cpcm_input, born_kernel, solution_state, solvent_data, &
-      & get_solvent_data
+      & shift_input, ddx_input, ddx_solvation_model, born_kernel, solution_state, &
+      & solvent_data, get_solvent_data
    use tblite_wavefunction, only : wavefunction_type, new_wavefunction, &
       & sad_guess, eeq_guess, eeqbc_guess
    use tblite_xtb_calculator, only : xtb_calculator, new_xtb_calculator
-   use tblite_xtb_gfn2, only : new_gfn2_calculator, export_gfn2_param
-   use tblite_xtb_gfn1, only : new_gfn1_calculator, export_gfn1_param
-   use tblite_xtb_ipea1, only : new_ipea1_calculator, export_ipea1_param
+   use tblite_xtb_gfn2, only : new_gfn2_calculator
+   use tblite_xtb_gfn1, only : new_gfn1_calculator
+   use tblite_xtb_ipea1, only : new_ipea1_calculator
    use tblite_xtb_singlepoint, only : xtb_singlepoint
-   use tblite_data_spin, only : get_spin_constant 
+   use tblite_data_spin, only : get_spin_constant
    use xtb_tblite_mapping, only : convert_tblite_to_wfn
 #endif
    use xtb_tblite_mapping, only : convert_tblite_to_results
+   use xtb_local, only : get_tblite_lmo
    use xtb_mctc_accuracy, only : wp
    use xtb_type_calculator, only : TCalculator
    use xtb_type_data
@@ -69,6 +71,7 @@ module xtb_tblite_calculator
    public :: TTBLiteCalculator, TTBLiteInput, TTBLiteSolvationInput
    public :: newTBLiteCalculator, newTBLiteWavefunction
    public :: get_ceh, num_grad_chrg
+   public :: getTBLiteFeature
 
    type, private :: ceh
       !> numerical gradients
@@ -109,6 +112,9 @@ module xtb_tblite_calculator
       character(len=:), allocatable :: solvent
       !> Solvation reference state
       character(len=:), allocatable :: reference_state
+      !> Born interaction kernel ("p16" or "still"), defaults to P16 for
+      !> ALPB/GBE and to Still for GBSA/GB
+      character(len=:), allocatable :: kernel
    end type TTBLiteSolvationInput
 
    !> Calculator interface for xTB based methods
@@ -123,6 +129,8 @@ module xtb_tblite_calculator
       logical :: color
       !> Shift for IP/EA calculations
       real(wp) :: ipeashift
+      !> Always compute Wiberg-Mayer bond orders
+      logical :: bond_orders = .false.
 #if WITH_TBLITE
       !> Instance of tblite calculator
       type(xtb_calculator) :: tblite
@@ -172,6 +180,7 @@ subroutine newTBLiteCalculator(env, mol, calc, input)
    type(error_type), allocatable :: error
    type(structure_type) :: struc
    type(param_record) :: param
+   type(solvation_input) :: solv_input
 
    struc = mol
 
@@ -310,7 +319,7 @@ subroutine construct_solv_input(input, solv_input, error)
 
    logical :: parametrized_solvation, alpb
    type(solvent_data), allocatable :: solvent
-   integer :: sol_state, kernel, iostat
+   integer :: sol_state, kernel, iostat, ddx_model
    real(wp) :: val
 
    ! Collect solvent data if a solvent name is provided
@@ -362,8 +371,19 @@ subroutine construct_solv_input(input, solv_input, error)
             alpb = .true.
          end if
 
-         ! Select the default born kernel
-         kernel = merge(born_kernel%still, born_kernel%p16, alpb)
+         ! Select the born kernel, the default depends on the solvation model
+         kernel = merge(born_kernel%p16, born_kernel%still, alpb)
+         if (allocated(input%kernel)) then
+            select case(input%kernel)
+            case default
+               call fatal_error(error, "Unknown Born kernel '"//input%kernel//"' requested")
+               return
+            case("p16")
+               kernel = born_kernel%p16
+            case("still")
+               kernel = born_kernel%still
+            end select
+         end if
 
          ! Construct parametrized solvation model input for tblite
          if (parametrized_solvation) then
@@ -383,8 +403,19 @@ subroutine construct_solv_input(input, solv_input, error)
             alpb = .true.
          end if
 
-         ! Select the default born kernel
-         kernel = merge(born_kernel%still, born_kernel%p16, alpb)
+         ! Select the born kernel, the default depends on the solvation model
+         kernel = merge(born_kernel%p16, born_kernel%still, alpb)
+         if (allocated(input%kernel)) then
+            select case(input%kernel)
+            case default
+               call fatal_error(error, "Unknown Born kernel '"//input%kernel//"' requested")
+               return
+            case("p16")
+               kernel = born_kernel%p16
+            case("still")
+               kernel = born_kernel%still
+            end select
+         end if
 
          if (.not.parametrized_solvation .and. sol_state /= solution_state%gsolv) then
             call fatal_error(error, "Solution state shift is only supported for named solvents")
@@ -393,13 +424,25 @@ subroutine construct_solv_input(input, solv_input, error)
 
          ! Construct purely electrostatic solvation model input for tblite
          solv_input%alpb = alpb_input(solvent%eps, kernel=kernel, alpb=alpb)
-      case("cosmo")
-         ! ddCOSMO solvation model (currently called CPCM in tblite)
-         if (sol_state /= solution_state%gsolv) then 
-            call fatal_error(error, "Solution state shift not supported for ddCOSMO")
+      case("cosmo", "cpcm", "pcm")
+         if (.not.get_tblite_feature("ddx")) then
+            call fatal_error(error, "ddX solvation support is not available in this build")
             return
          end if
-         solv_input%cpcm = cpcm_input(solvent%eps)
+         ! ddX solvation models
+         if (sol_state /= solution_state%gsolv) then 
+            call fatal_error(error, "Solution state shift not supported for ddX solvation models")
+            return
+         end if
+         if (input%solvation_model == "cosmo") then
+            ddx_model = ddx_solvation_model%cosmo
+         else if (input%solvation_model == "cpcm") then
+            ddx_model = ddx_solvation_model%cpcm
+         else if (input%solvation_model == "pcm") then
+            ddx_model = ddx_solvation_model%pcm
+         end if
+
+         solv_input%ddx = ddx_input(ddx_model, solvent%eps)
       end select
    else
       call fatal_error(error, "No solvation model specified")
@@ -502,8 +545,8 @@ subroutine singlepoint(self, env, mol, chk, printlevel, restart, &
    type(context_type) :: ctx
    type(post_processing_list), allocatable :: post_proc
    real(wp) :: efix
-   real(wp), allocatable :: dpmom(:), qpmom(:)
-   character(len=:), allocatable :: wbo_label, molmom_label
+   real(wp), allocatable :: dpmom(:), qpmom(:), wbo(:, :, :)
+   character(len=:), allocatable :: wbo_label, molmom_label, lmo_label
 
    struc = mol
    ctx%unit = env%unit
@@ -511,20 +554,37 @@ subroutine singlepoint(self, env, mol, chk, printlevel, restart, &
 
    ! Setup the required post-processing
    allocate(post_proc)
-   ! Wiberg-Mayer bond orders
-   wbo_label = "bond-orders"
-   call add_post_processing(post_proc, struc, wbo_label, error)
-   if (allocated(error)) then
-      call env%error(error%message, source)
-      return
+   if (set%pr_wiberg .or. set%pr_wbofrag .or. set%pr_lmo .or. self%bond_orders) then
+      ! Wiberg-Mayer bond orders, also needed for the delocalized-pi
+      ! regularization of the localized orbitals below
+      wbo_label = "bond-orders"
+      call add_post_processing(post_proc, struc, wbo_label, error)
+      if (allocated(error)) then
+         call env%error(error%message, source)
+         return
+      end if
    end if
 
    ! Molecular multipole moments
    molmom_label = "molmom"
-   call add_post_processing(post_proc, struc, molmom_label, error)
-   if (allocated(error)) then
-      call env%error(error%message, source)
-      return
+   if (set%pr_dipole .or. set%pr_quadrupole) then
+      call add_post_processing(post_proc, struc, molmom_label, error)
+      if (allocated(error)) then
+         call env%error(error%message, source)
+         return
+      end if
+   end if
+
+   if (set%pr_lmo) then
+      ! Foster-Boys localized orbitals for the xTB-IFF/docking results
+      lmo_label = "lmo-foster-boys"
+      call add_post_processing(post_proc, struc, lmo_label, error)
+      if (allocated(error)) then
+         call env%error(error%message, source)
+         return
+      end if
+      ! Overlap integrals are needed to classify the localized orbitals
+      self%tblite%save_integrals = .true.
    end if
 
    ! Needed to update atomic charges after reading restart file
@@ -540,8 +600,19 @@ subroutine singlepoint(self, env, mol, chk, printlevel, restart, &
       return
    end if
 
+   if (set%pr_lmo) then
+      call get_tblite_lmo(env, mol, chk, self%tblite%bas%ao2at, energy, results)
+   end if
+
    ! convert tblite results into xtb data !
-   call convert_tblite_to_wfn(env, self%tblite%bas, mol, chk)
+   if (allocated(wbo_label)) then
+      call results%tblite_results%dict%get_entry(wbo_label, wbo)
+   end if
+   if (allocated(wbo)) then
+      call convert_tblite_to_wfn(env, self%tblite%bas, mol, chk, wbo)
+   else
+      call convert_tblite_to_wfn(env, self%tblite%bas, mol, chk)
+   end if
    call convert_tblite_to_results(results,mol,chk,energy,.true.,gradient=gradient)
    hlgap = results%hl_gap
 
@@ -578,8 +649,13 @@ subroutine singlepoint(self, env, mol, chk, printlevel, restart, &
       if (.not.set%silent) then
          if (set%verbose) then
             write(env%unit,'(9x,"::",49("."),"::")')
-            write(env%unit,outfmt) "HOMO orbital eigv.", chk%wfn%emo(chk%wfn%ihomo),  "eV   "
-            write(env%unit,outfmt) "LUMO orbital eigv.", chk%wfn%emo(chk%wfn%ihomo+1),"eV   "
+            ! HOMO or LUMO might not exist for systems without occupied or virtual orbitals
+            if (chk%wfn%ihomo > 0) then
+               write(env%unit,outfmt) "HOMO orbital eigv.", chk%wfn%emo(chk%wfn%ihomo),  "eV   "
+            end if
+            if (chk%wfn%ihomo < size(chk%wfn%emo)) then
+               write(env%unit,outfmt) "LUMO orbital eigv.", chk%wfn%emo(chk%wfn%ihomo+1),"eV   "
+            end if
          endif
          write(env%unit,'(9x,"::",49("."),"::")')
          select case(self%tblite%method)
@@ -779,6 +855,23 @@ subroutine num_grad_chrg(env, mol, tblite)
    write(env%unit, '(1x, a)') "CEH gradients written to ceh.charges.numgrad"
 
 end subroutine num_grad_chrg
+
+!> Wrapper to check if a feature is available in the tblite library
+subroutine getTBLiteFeature(env, feature, available)
+   !> Computational environment
+   type(TEnvironment), intent(inout) :: env
+   !> Name of the feature to check
+   character(len=*), intent(in) :: feature
+   !> Whether the feature is available
+   logical, intent(out) :: available
+
+#if WITH_TBLITE
+   available = get_tblite_feature(feature)
+#else
+   available = .false.
+   call feature_not_implemented(env)
+#endif
+end subroutine getTBLiteFeature
 
 #if ! WITH_TBLITE
 subroutine feature_not_implemented(env)

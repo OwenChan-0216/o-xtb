@@ -128,7 +128,7 @@ module xtb_landscape_json
    !> The two version strings are the ones the banner of `61fb57c` introduced
    !> (`oxtb_version`, the product version, and `engine_version`, the xTB
    !> engine it is built from); the commit is read back out of the `version`
-   !> constant (the upstream `6.7.1 (<commit>)` spelling), never re-derived.
+   !> constant (the upstream `6.8.0 (<commit>)` spelling), never re-derived.
    !> `command_line` is the verbatim invocation (`get_command`), so a document
    !> is reproducible from the file alone.  `charge` and `spin` are the setup
    !> of the run (`mol%chrg`, `mol%uhf`).  The fields are all written, so the
@@ -136,7 +136,7 @@ module xtb_landscape_json
    type :: landscape_provenance
       !> Product version of the program (`oxtb_version`, 0.4.0)
       character(len=:), allocatable :: oxtb_version
-      !> Version of the xTB engine (`engine_version`, 6.7.1)
+      !> Version of the xTB engine (`engine_version`, 6.8.0)
       character(len=:), allocatable :: engine_version
       !> Commit hash the binary was built from (from `version`)
       character(len=:), allocatable :: commit
@@ -562,7 +562,7 @@ end function gfn_method_name
 
 !> Extract the commit hash out of the `version` string.
 !>
-!> `version` has the upstream spelling `6.7.1 (<40-hex-commit>)`
+!> `version` has the upstream spelling `6.8.0 (<40-hex-commit>)`
 !> (`assets/templates/version.f90`); the commit is the text between the
 !> parentheses.  A version string without parentheses yields an empty commit
 !> instead of an error, so an unusual build cannot break the writer.

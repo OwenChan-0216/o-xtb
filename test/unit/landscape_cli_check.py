@@ -5177,13 +5177,13 @@ def check_opt_guard(exe, inp, rundir, case):
     """The three guards of the redeployed `--opt` (CLI redesign section 3.8).
 
     Mirrors `xtb/landscape-opt-scanblock`, `xtb/landscape-opt-pbc` and
-    `xtb/landscape-opt-xcontrol`.  Each case asserts both directions: the
-    redeployed `--opt` refuses the input with a message that names the native
-    exit, and the same input through `--opt --method ancopt` still works -
-    a guard that is too wide would fail the second half, a guard that is
-    missing would fail the first.  The scan case additionally pins the absence
-    of `xtbscan.log` (the block must not run at all) and the xcontrol case the
-    full scope of C7 (`--lopt` refuses the same block).
+    `xtb/landscape-opt-xcontrol`.  The redeployed `--opt` refuses unsupported
+    inputs with a specific guard message.  The native scan and xcontrol paths
+    remain available; periodic optimization is tested through the explicitly
+    supported `pbc_lbfgs` engine.  The scan case
+    additionally pins the absence of `xtbscan.log` (the block must not run at
+    all) and the xcontrol case the full scope of C7 (`--lopt` refuses the same
+    block).
     """
     rundir = os.path.abspath(rundir)
     shutil.rmtree(rundir, ignore_errors=True)
@@ -5235,20 +5235,21 @@ def check_opt_guard(exe, inp, rundir, case):
         # the guard, not the generic refusal of the driver and not the
         # `[NOTICE]` line (both of which also mention the native exit)
         if "runs the landscape suite, which does not support periodic " \
-                "boundary conditions: use --opt --method ancopt" not in output:
+                "boundary conditions: use --opt --method pbc_lbfgs" not in output:
             fail("the refusal is not the periodic guard of the redeployed "
                  "--opt", output)
-        status, output, _ = invoke(
-            "baseline", inp,
-            ["--gfnff", "--opt", "--method", "ancopt", "--norestart"],
+        status, output, workdir = invoke(
+            "pbc-lbfgs", inp,
+            ["--gfnff", "--opt", "--method", "pbc_lbfgs", "--norestart"],
         )
         if status != 0:
-            fail("the native exit refused the periodic system (exit %d)" % status,
-                 output)
+            fail("the native pbc_lbfgs optimiser exited %d" % status, output)
         if "current lattice:" not in output:
-            fail("the native periodic optimiser did not run", output)
-        print("opt guard pbc: refused with %r, native exit runs pbc_lbfgs"
-              % "--method ancopt")
+            fail("the native pbc_lbfgs optimiser did not run", output)
+        if not os.path.exists(os.path.join(workdir, "xtbopt.coord")):
+            fail("the native pbc_lbfgs optimiser wrote no xtbopt.coord", output)
+        print("opt guard pbc: suite refused PBC; explicit native pbc_lbfgs "
+              "succeeds")
     elif case == "xcontrol":
         control = os.path.join(rundir, "opt.inp")
         with open(control, "w") as handle:
@@ -5569,11 +5570,9 @@ def check_native_runtypes_unaffected(exe, inp, rundir):
     and cannot take `--method` at all (`main.F90` refuses it with "only
     available with --opt or --ohess"), so an `/= 0` test makes the block
     unreachable for them - `--omd` then runs its dynamics on the **input**
-    geometry.  The geometry golden values below are the ones the pre-stage-3a
-    binary `/tmp/xtb-land/build/xtb` produced for this fixture
-    (`--gfn 2 --omd|--screen|--metaopt`), measured in the fix round; the
-    optimisation is deterministic (only the dynamics draws the run's random
-    seed), so the comparison is exact.
+    geometry.  The per-run geometry golden values below are the official xTB
+    6.8.0 results for this fixture (`--gfn 2 --omd|--screen|--metaopt`); each
+    native optimisation is deterministic.
 
     `--screen` needs a `screen` file in the working directory and aborts
     without one **after** the optimisation; that abort is upstream behaviour
@@ -5581,12 +5580,12 @@ def check_native_runtypes_unaffected(exe, inp, rundir):
     binaries differs only in backtrace addresses), so the expected status is
     pinned to it instead of being skipped.
     """
-    golden_energy = -5.070544363296
-    cases = [("--omd", "--omd", 0), ("--screen", "--screen", 1),
-             ("--metaopt", "--metaopt", 0)]
+    cases = [("--omd", "--omd", 0, -5.070544365302),
+             ("--screen", "--screen", 1, -5.070544366515),
+             ("--metaopt", "--metaopt", 0, -5.070544366515)]
     rundir = os.path.abspath(rundir)
     shutil.rmtree(rundir, ignore_errors=True)
-    for label, flag, want_status in cases:
+    for label, flag, want_status, golden_energy in cases:
         case_dir = os.path.join(rundir, label.strip("-"))
         status, output = run(
             exe, inp, ["--gfn", "2", flag, "--norestart"], case_dir)
@@ -5606,7 +5605,7 @@ def check_native_runtypes_unaffected(exe, inp, rundir):
         # frame comment of `writeMolecule`: ' energy: <E> gnorm: <g> xtb: ...'
         energy = float(lines[1].split("energy:")[1].split()[0])
         if abs(energy - golden_energy) > 1.0e-9:
-            fail("%s ended at %s instead of the native %s"
+            fail("%s ended at %s instead of the official xTB 6.8.0 value %s"
                  % (label, energy, golden_energy), "\n".join(lines))
         # the input O-H distance is 1.3000 angstrom; the native minimisation
         # takes it to 0.96, so a geometry that was never optimised is caught
@@ -6053,7 +6052,7 @@ BANNER_AFFILIATION = [
 BANNER_TEXT = BANNER_DESCRIPTION + BANNER_AFFILIATION
 BANNER_VERSION = [
     "* OxTB version 0.4.0 *",
-    "* xTB version 6.7.1 *",
+    "* xTB version 6.8.0 *",
 ]
 BANNER_LEGAL = [
     "Copyright (C) 2017-2020 Stefan Grimme,",
@@ -6158,7 +6157,7 @@ def check_banner(exe, inp, rundir):
     for line in lines:
         if line.strip() == BANNER_OLD:
             fail("the old boxed xTB banner is still printed", output)
-    print("--version banner: %d centred lines, product 0.4.0, engine 6.7.1, "
+    print("--version banner: %d centred lines, product 0.4.0, engine 6.8.0, "
           "build date %s, commit %s"
           % (len(block), date, banner_commit or "none"))
 
@@ -6688,8 +6687,8 @@ def check_help_topic(exe, inp, rundir, main_src):
 
     with open(main_src) as handle:
         implemented = implemented_flags(handle.read())
-    if len(implemented) != 254:
-        fail("the parser implements %d spellings, expected 254"
+    if len(implemented) != 259:
+        fail("the parser implements %d spellings, expected 259"
              % len(implemented))
     # `--siman` and `--gmd` are parsed but are not registered run types; they
     # are deliberately absent from the help table (see the allowlist in

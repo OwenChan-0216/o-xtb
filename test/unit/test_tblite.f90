@@ -20,7 +20,8 @@ module test_tblite
    use xtb_mctc_accuracy, only : wp
    use xtb_features, only : get_xtb_feature
    use xtb_tblite_calculator, only : TTBLiteCalculator, TTBLiteInput, &
-      & TTBLiteSolvationInput, newTBLiteCalculator, newTBLiteWavefunction
+      & TTBLiteSolvationInput, newTBLiteCalculator, newTBLiteWavefunction, &
+      & getTBLiteFeature
    implicit none
    private
 
@@ -44,9 +45,15 @@ subroutine collect_tblite(testsuite)
       new_unittest("gfn2-mindless-alpb", test_gfn2_mindless_alpb), &
       new_unittest("gfn1-mindless-gb", test_gfn1_mindless_gb), &
       new_unittest("gfn2-mindless-gbe", test_gfn2_mindless_gbe), &
-      new_unittest("gfn1-mindless-cosmo", test_gfn1_mindless_cosmo), &
-      new_unittest("gfn2-mindless-cosmo", test_gfn2_mindless_cosmo), &
-      new_unittest("mindless-efield", test_mindless_efield) &
+      new_unittest("gfn1-mindless-ddx", test_gfn1_mindless_ddx), &
+      new_unittest("gfn2-mindless-ddx", test_gfn2_mindless_ddx), &
+      new_unittest("mindless-efield", test_mindless_efield), &
+      new_unittest("lmo-molden", test_lmo_molden), &
+      new_unittest("lmo-spinpol", test_lmo_spinpol), &
+      new_unittest("lmo-no-occupied", test_lmo_no_occupied), &
+      new_unittest("gfn1-pbc", test_gfn1_pbc), &
+      new_unittest("gfn2-pbc", test_gfn2_pbc), &
+      new_unittest("reject-native-pbc", test_reject_native_pbc) &
       ]
 
 end subroutine collect_tblite
@@ -351,9 +358,9 @@ subroutine test_gfn1_mindless_gbsa(error)
    character(len=*), parameter :: mindless(3) = [&
       & "mindless01", "mindless02", "mindless03"]
    real(wp), parameter :: ref_energies(3) = [&
-      & -33.072695457843_wp, -26.891768686617_wp, -25.862989566439_wp]
+      & -33.070984226895_wp, -26.889972394330_wp, -25.863303060829_wp]
    real(wp), parameter :: ref_gnorms(3) = [&
-      &  0.058628136130_wp, 0.063073074869_wp, 0.056104584806_wp]
+      &  0.058279388856_wp, 0.063549001585_wp, 0.057213147947_wp]
    character(len=*), parameter :: solvents(3) = [&
       & "toluene", "water  ", "dmso   "]
    character(len=*), parameter :: reference_states(3) = [&
@@ -425,13 +432,15 @@ subroutine test_gfn2_mindless_alpb(error)
    character(len=*), parameter :: mindless(3) = [&
       & "mindless01", "mindless02", "mindless03"]
    real(wp), parameter :: ref_energies(3) = [&
-      & -30.370379038871_wp, -24.094915747408_wp, -23.753741199115_wp]
+      & -30.371666860420_wp, -24.097540618377_wp, -23.753741199115_wp]
    real(wp), parameter :: ref_gnorms(3) = [&
-      &  0.059708802674_wp, 0.058776300817_wp, 0.038985705570_wp]
+      &  0.059251596681_wp, 0.058330311868_wp, 0.038985706183_wp]
    character(len=*), parameter :: solvents(3) = [&
       & "toluene", "water  ", "dioxane"]
    character(len=*), parameter :: reference_states(3) = [&
       & "reference", "gsolv    ", "bar1M    "]
+   character(len=*), parameter :: kernels(3) = [&
+      & "p16  ", "p16  ", "still"]
 
    if (.not.get_xtb_feature('tblite')) then
       call skip_test(error, "xtb not compiled with tblite support")
@@ -448,7 +457,8 @@ subroutine test_gfn2_mindless_alpb(error)
 
       call newTBLiteCalculator(env, mol, calc, TTBLiteInput(method="gfn2", &
          & accuracy=0.01_wp, solvation=TTBLiteSolvationInput(solvation_model="alpb", &
-         & solvent=solvents(iMol), reference_state=reference_states(iMol))))
+         & solvent=solvents(iMol), reference_state=reference_states(iMol), &
+         & kernel=kernels(iMol))))
       call newTBLiteWavefunction(env, mol, calc, chk)
 
       call env%check(exitRun)
@@ -499,9 +509,9 @@ subroutine test_gfn1_mindless_gb(error)
    character(len=*), parameter :: mindless(3) = [&
       & "mindless01", "mindless02", "mindless03"]
    real(wp), parameter :: ref_energies(3) = [&
-      & -33.064405942599_wp, -26.868953153982_wp, -25.842056538615_wp]
+      & -33.062299321363_wp, -26.867001198379_wp, -25.838407153268_wp]
    real(wp), parameter :: ref_gnorms(3) = [&
-      &  0.049650911438_wp, 0.060795167702_wp, 0.052671765954_wp]
+      &  0.050201466232_wp, 0.061145997232_wp, 0.052607750696_wp]
    character(len=*), parameter :: solvents(3) = [&
       & "12.0 ", "water", "dmso "]
 
@@ -571,9 +581,9 @@ subroutine test_gfn2_mindless_gbe(error)
    character(len=*), parameter :: mindless(3) = [&
       & "mindless01", "mindless02", "mindless03"]
    real(wp), parameter :: ref_energies(3) = [&
-      & -30.372378247546_wp, -24.088080237554_wp, -23.752565609529_wp]
+      & -30.374483516047_wp, -24.091569563445_wp, -23.756982080663_wp]
    real(wp), parameter :: ref_gnorms(3) = [&
-      &  0.061857944458_wp, 0.057444286571_wp, 0.042941843446_wp]
+      &  0.061052452620_wp, 0.057423342266_wp, 0.042255904958_wp]
    character(len=*), parameter :: solvents(3) = [&
       & "12.0 ", "water", "dmso "]
 
@@ -614,7 +624,7 @@ subroutine test_gfn2_mindless_gbe(error)
 end subroutine test_gfn2_mindless_gbe
 
 
-subroutine test_gfn1_mindless_cosmo(error)
+subroutine test_gfn1_mindless_ddx(error)
    use xtb_mctc_accuracy, only : wp
    use xtb_test_molstock, only : getMolecule
 
@@ -636,16 +646,19 @@ subroutine test_gfn1_mindless_cosmo(error)
    type(scc_results) :: res
 
    integer :: iMol
-   logical :: exitRun
+   logical :: exitRun, ddx_available
    real(wp) :: energy, hl_gap, sigma(3, 3)
    real(wp), allocatable :: gradient(:, :)
 
    character(len=*), parameter :: mindless(3) = [&
       & "mindless01", "mindless02", "mindless03"]
+   character(len=*), parameter :: solv_model(3) = [&
+      & "cosmo", "cpcm ", "pcm  "]
+   ! References use ddX v1.0.2 with lmax=6 and switching=1.
    real(wp), parameter :: ref_energies(3) = [&
-      & -33.036952137095_wp, -26.848464402907_wp, -25.792048284469_wp]
+      & -33.075720271033_wp, -26.878402440179_wp, -25.840886464606_wp]
    real(wp), parameter :: ref_gnorms(3) = [&
-      &  0.058937174458_wp, 0.070321418330_wp, 0.052262096907_wp]
+      &  0.053818646136_wp, 0.060824425986_wp, 0.052764104511_wp]
    character(len=*), parameter :: solvents(3) = [&
       & "12.0 ", "water", "dmso "]
 
@@ -655,6 +668,12 @@ subroutine test_gfn1_mindless_cosmo(error)
    end if
 
    call init(env)
+   call getTBLiteFeature(env, 'ddx', ddx_available)
+   if (.not.ddx_available) then
+      call skip_test(error, "xtb not compiled with tblite ddx support")
+      return
+   end if
+
    do iMol = 1, 3
 
       call getMolecule(mol, mindless(iMol))
@@ -663,8 +682,8 @@ subroutine test_gfn1_mindless_cosmo(error)
       allocate(gradient(3, len(mol)))
 
       call newTBLiteCalculator(env, mol, calc, TTBLiteInput(method="gfn1", &
-         & accuracy=0.01_wp, solvation=TTBLiteSolvationInput(solvation_model="cosmo", &
-         & solvent=solvents(iMol))))
+         & accuracy=0.01_wp, solvation=TTBLiteSolvationInput( &
+         & solvation_model=trim(solv_model(iMol)), solvent=solvents(iMol))))
       call newTBLiteWavefunction(env, mol, calc, chk)
 
       call env%check(exitRun)
@@ -683,10 +702,10 @@ subroutine test_gfn1_mindless_cosmo(error)
 
    end do
 
-end subroutine test_gfn1_mindless_cosmo
+end subroutine test_gfn1_mindless_ddx
 
 
-subroutine test_gfn2_mindless_cosmo(error)
+subroutine test_gfn2_mindless_ddx(error)
    use xtb_mctc_accuracy, only : wp
    use xtb_test_molstock, only : getMolecule
 
@@ -708,16 +727,19 @@ subroutine test_gfn2_mindless_cosmo(error)
    type(scc_results) :: res
 
    integer :: iMol
-   logical :: exitRun
+   logical :: exitRun, ddx_available
    real(wp) :: energy, hl_gap, sigma(3, 3)
    real(wp), allocatable :: gradient(:, :)
 
    character(len=*), parameter :: mindless(3) = [&
       & "mindless01", "mindless02", "mindless03"]
+   character(len=*), parameter :: solv_model(3) = [&
+      & "cosmo", "cpcm ", "pcm  "]
+   ! References use ddX v1.0.2 with lmax=6 and switching=1.
    real(wp), parameter :: ref_energies(3) = [&
-      & -30.356424662078_wp, -24.066751782005_wp, -23.707798962536_wp]
+      & -30.389981765099_wp, -24.114459414282_wp, -23.769434437075_wp]
    real(wp), parameter :: ref_gnorms(3) = [&
-      &  0.072996739434_wp, 0.063735506800_wp, 0.048425301852_wp]
+      &  0.065627988532_wp, 0.066556520743_wp, 0.050564981545_wp]
    character(len=*), parameter :: solvents(3) = [&
       & "12.0 ", "water", "dmso "]
 
@@ -727,6 +749,12 @@ subroutine test_gfn2_mindless_cosmo(error)
    end if
 
    call init(env)
+   call getTBLiteFeature(env, 'ddx', ddx_available)
+   if (.not.ddx_available) then
+      call skip_test(error, "xtb not compiled with tblite ddx support")
+      return
+   end if
+
    do iMol = 1, 3
 
       call getMolecule(mol, mindless(iMol))
@@ -735,8 +763,8 @@ subroutine test_gfn2_mindless_cosmo(error)
       allocate(gradient(3, len(mol)))
 
       call newTBLiteCalculator(env, mol, calc, TTBLiteInput(method="gfn2", &
-         & accuracy=0.01_wp, solvation=TTBLiteSolvationInput(solvation_model="cosmo", &
-         & solvent=solvents(iMol))))
+         & accuracy=0.01_wp, solvation=TTBLiteSolvationInput( &
+         & solvation_model=trim(solv_model(iMol)), solvent=solvents(iMol))))
       call newTBLiteWavefunction(env, mol, calc, chk)
 
       call env%check(exitRun)
@@ -755,7 +783,7 @@ subroutine test_gfn2_mindless_cosmo(error)
 
    end do
 
-end subroutine test_gfn2_mindless_cosmo
+end subroutine test_gfn2_mindless_ddx
 
 
 subroutine test_mindless_efield(error)
@@ -791,7 +819,7 @@ subroutine test_mindless_efield(error)
    real(wp), parameter :: ref_energies(2) = [&
       & -33.021306346085_wp, -24.079954040112_wp]
    real(wp), parameter :: ref_gnorms(2) = [&
-      &  0.071794704990_wp, 0.071819398796_wp]
+      &  0.067555026228_wp, 0.062728835019_wp]
 
    if (.not.get_xtb_feature('tblite')) then
       call skip_test(error, "xtb not compiled with tblite support")
@@ -828,5 +856,489 @@ subroutine test_mindless_efield(error)
 
 end subroutine test_mindless_efield
 
+
+!> Check tagged molden file writing for localized orbitals with tblite
+subroutine test_lmo_molden(error)
+   use xtb_type_molecule
+   use xtb_type_restart
+   use xtb_type_data
+   use xtb_type_environment
+   use xtb_setparam, only : set
+   use xtb_propertyoutput, only : tblite_property
+
+   type(error_type), allocatable, intent(out) :: error
+
+   integer, parameter :: nat = 7
+   integer, parameter :: at(nat) = [6,6,6,1,1,1,1]
+   real(wp),parameter :: xyz(3,nat) = reshape(&
+      &[0.00000000000000_wp, 0.00000000000000_wp,-1.79755622305860_wp, &
+      & 0.00000000000000_wp, 0.00000000000000_wp, 0.95338756106749_wp, &
+      & 0.00000000000000_wp, 0.00000000000000_wp, 3.22281255790261_wp, &
+      &-0.96412815539807_wp,-1.66991895015711_wp,-2.53624948351102_wp, &
+      &-0.96412815539807_wp, 1.66991895015711_wp,-2.53624948351102_wp, &
+      & 1.92825631079613_wp, 0.00000000000000_wp,-2.53624948351102_wp, &
+      & 0.00000000000000_wp, 0.00000000000000_wp, 5.23010455462158_wp], shape(xyz))
+
+   type(TMolecule)    :: mol
+   type(TRestart) :: chk
+   type(TEnvironment) :: env
+   type(scc_results) :: res
+   type(TTBLiteCalculator) :: calc
+
+   real(wp) :: energy, sigma(3, 3)
+   real(wp) :: hl_gap
+   real(wp),allocatable :: gradient(:,:)
+   logical :: pr_lmo_save, pr_molden_save, pr_charges_save, pr_wiberg_save
+   logical :: exist_molden, exist_molden_lmo, differ
+   integer :: unit1, unit2, stat1, stat2
+   character(len=1024) :: line1, line2
+   logical :: in_mo1, in_mo2
+
+   if (.not.get_xtb_feature('tblite')) then
+      call skip_test(error, "xtb not compiled with tblite support")
+      return
+   end if
+
+   call init(env)
+   call init(mol, at, xyz)
+
+   allocate(gradient(3,mol%n))
+   energy = 0.0_wp
+   gradient = 0.0_wp
+
+   call newTBLiteCalculator(env, mol, calc, TTBLiteInput(method="gfn2"))
+   call newTBLiteWavefunction(env, mol, calc, chk)
+
+   ! Mirror '--lmo --molden' on the command line
+   pr_lmo_save = set%pr_lmo
+   pr_molden_save = set%pr_molden_input
+   pr_charges_save = set%pr_charges
+   pr_wiberg_save = set%pr_wiberg
+   set%pr_lmo = .true.
+   set%pr_molden_input = .true.
+   set%pr_charges = .false.
+   set%pr_wiberg = .false.
+
+   call calc%singlepoint(env, mol, chk, 2, .false., energy, gradient, sigma, &
+      & hl_gap, res)
+
+   ! Write the Molden file(s), just like the full CLI run does after the
+   ! singlepoint has finished
+   call tblite_property(6, env, chk, calc, mol, res)
+
+   set%pr_lmo = pr_lmo_save
+   set%pr_molden_input = pr_molden_save
+   set%pr_charges = pr_charges_save
+   set%pr_wiberg = pr_wiberg_save
+
+   ! The canonical and localized-MO Molden files both get written ...
+   inquire(file='molden.input', exist=exist_molden)
+   inquire(file='molden-lmo.input', exist=exist_molden_lmo)
+   call check_(error, exist_molden)
+   if (allocated(error)) return
+   call check_(error, exist_molden_lmo)
+   if (allocated(error)) return
+
+   ! ... and actually hold different (localized vs. canonical) coefficients
+   differ = .false.
+   in_mo1 = .false.
+   in_mo2 = .false.
+   open(newunit=unit1, file='molden.input', status='old', action='read')
+   open(newunit=unit2, file='molden-lmo.input', status='old', action='read')
+   do
+      ! Next coefficient line of the canonical file
+      do
+         read(unit1, '(a)', iostat=stat1) line1
+         if (stat1 /= 0) exit
+         if (index(line1, '[MO]') == 1) then
+            in_mo1 = .true.
+            cycle
+         end if
+         if (in_mo1 .and. .not.any(line1(1:4) == ['Sym=', 'Ene=', 'Spin', 'Occu'])) exit
+      end do
+      ! Next coefficient line of the localized file
+      do
+         read(unit2, '(a)', iostat=stat2) line2
+         if (stat2 /= 0) exit
+         if (index(line2, '[MO]') == 1) then
+            in_mo2 = .true.
+            cycle
+         end if
+         if (in_mo2 .and. .not.any(line2(1:4) == ['Sym=', 'Ene=', 'Spin', 'Occu'])) exit
+      end do
+      if (stat1 /= 0 .or. stat2 /= 0) then
+         if (stat1 /= stat2) differ = .true.
+         exit
+      end if
+      if (line1 /= line2) then
+         differ = .true.
+         exit
+      end if
+   end do
+   close(unit1)
+   close(unit2)
+   call check_(error, differ)
+   if (allocated(error)) return
+
+   call delete_file('molden.input')
+   call delete_file('molden-lmo.input')
+   call delete_file('xtblmoinfo')
+   call delete_file('lmocent.coord')
+   call delete_file('coordprot.0')
+   call delete_file('xtbscreen.xyz')
+
+end subroutine test_lmo_molden
+
+
+!> Check that a spin-polarized calculation skips the xTB-IFF LMO classification
+!> of the localized orbitals but writes both spin channels to the Molden file
+subroutine test_lmo_spinpol(error)
+   use xtb_type_molecule
+   use xtb_type_restart
+   use xtb_type_data
+   use xtb_type_environment
+   use xtb_setparam, only : set
+   use xtb_propertyoutput, only : tblite_property
+
+   type(error_type), allocatable, intent(out) :: error
+
+   integer, parameter :: nat = 2
+   integer, parameter :: at(nat) = [8, 1]
+   real(wp), parameter :: xyz(3, nat) = reshape([&
+      & 0.00000000000000_wp, 0.00000000000000_wp, 0.00000000000000_wp, &
+      & 0.00000000000000_wp, 0.00000000000000_wp, 1.83303265000000_wp], &
+      & shape(xyz))
+
+   type(TMolecule) :: mol
+   type(TRestart) :: chk
+   type(TEnvironment) :: env
+   type(scc_results) :: res
+   type(TTBLiteCalculator) :: calc
+
+   real(wp) :: energy, sigma(3, 3), hl_gap
+   real(wp), allocatable :: gradient(:, :)
+   logical :: pr_lmo_save, pr_molden_save, pr_charges_save, pr_wiberg_save
+   logical :: exitRun, exist_lmoinfo
+   logical :: exist_molden_lmo
+   integer :: unit, stat, nalpha, nbeta
+   character(len=1024) :: line
+
+   if (.not.get_xtb_feature('tblite')) then
+      call skip_test(error, "xtb not compiled with tblite support")
+      return
+   end if
+
+   call init(env)
+   call init(mol, at, xyz, uhf=1)
+
+   allocate(gradient(3, mol%n))
+   energy = 0.0_wp
+   gradient = 0.0_wp
+
+   call newTBLiteCalculator(env, mol, calc, &
+      & TTBLiteInput(method="gfn2", spin_polarized=.true.))
+   call newTBLiteWavefunction(env, mol, calc, chk)
+
+   ! Remove LMO info of previous tests
+   call delete_file('xtblmoinfo')
+
+   ! Mirror '--lmo --molden' on the command line
+   pr_lmo_save = set%pr_lmo
+   pr_molden_save = set%pr_molden_input
+   pr_charges_save = set%pr_charges
+   pr_wiberg_save = set%pr_wiberg
+   set%pr_lmo = .true.
+   set%pr_molden_input = .true.
+   set%pr_charges = .false.
+   set%pr_wiberg = .false.
+
+   call calc%singlepoint(env, mol, chk, 2, .false., energy, gradient, sigma, &
+      & hl_gap, res)
+   call tblite_property(6, env, chk, calc, mol, res)
+
+   set%pr_lmo = pr_lmo_save
+   set%pr_molden_input = pr_molden_save
+   set%pr_charges = pr_charges_save
+   set%pr_wiberg = pr_wiberg_save
+
+   ! Skipping the classification only issues a warning
+   call env%check(exitRun)
+   call check_(error, .not.exitRun)
+   if (allocated(error)) return
+
+   ! No xTB-IFF classification for a spin-polarized wavefunction
+   call check_(error, .not.allocated(res%iff_results), &
+      & "xTB-IFF results present for a spin-polarized wavefunction")
+   if (allocated(error)) return
+   inquire(file='xtblmoinfo', exist=exist_lmoinfo)
+   call check_(error, .not.exist_lmoinfo, &
+      & "LMO info written for a spin-polarized wavefunction")
+   if (allocated(error)) return
+
+   ! Localized orbitals of both spin channels are written to the Molden file
+   inquire(file='molden-lmo.input', exist=exist_molden_lmo)
+   call check_(error, exist_molden_lmo)
+   if (allocated(error)) return
+   nalpha = 0
+   nbeta = 0
+   open(newunit=unit, file='molden-lmo.input', status='old', action='read')
+   do
+      read(unit, '(a)', iostat=stat) line
+      if (stat /= 0) exit
+      if (index(line, 'Alpha') > 0) nalpha = nalpha + 1
+      if (index(line, 'Beta') > 0) nbeta = nbeta + 1
+   end do
+   close(unit)
+   call check_(error, nalpha > 0 .and. nbeta == nalpha, &
+      & "Localized orbitals of both spin channels expected in Molden file")
+   if (allocated(error)) return
+
+   call delete_file('molden.input')
+   call delete_file('molden-lmo.input')
+
+end subroutine test_lmo_spinpol
+
+
+!> Check that the xTB-IFF data is stored for a system without occupied
+!> orbitals, like a sodium cation
+subroutine test_lmo_no_occupied(error)
+   use xtb_type_molecule
+   use xtb_type_restart
+   use xtb_type_data
+   use xtb_type_environment
+   use xtb_setparam, only : set
+
+   type(error_type), allocatable, intent(out) :: error
+
+   integer, parameter :: nat = 1
+   integer, parameter :: at(nat) = [11]
+   real(wp), parameter :: xyz(3, nat) = 0.0_wp
+
+   type(TMolecule) :: mol
+   type(TRestart) :: chk
+   type(TEnvironment) :: env
+   type(scc_results) :: res
+   type(TTBLiteCalculator) :: calc
+
+   real(wp) :: energy, sigma(3, 3), hl_gap
+   real(wp), allocatable :: gradient(:, :)
+   logical :: pr_lmo_save, verbose_save, silent_save, exitRun
+
+   if (.not.get_xtb_feature('tblite')) then
+      call skip_test(error, "xtb not compiled with tblite support")
+      return
+   end if
+
+   call init(env)
+   call init(mol, at, xyz, chrg=1.0_wp)
+
+   allocate(gradient(3, mol%n))
+   energy = 0.0_wp
+   gradient = 0.0_wp
+
+   call newTBLiteCalculator(env, mol, calc, TTBLiteInput(method="gfn2"))
+   call newTBLiteWavefunction(env, mol, calc, chk)
+
+   ! Mirror '--lmo --verbose' on the command line
+   pr_lmo_save = set%pr_lmo
+   verbose_save = set%verbose
+   silent_save = set%silent
+   set%pr_lmo = .true.
+   set%verbose = .true.
+   set%silent = .false.
+
+   call calc%singlepoint(env, mol, chk, 2, .false., energy, gradient, sigma, &
+      & hl_gap, res)
+
+   set%pr_lmo = pr_lmo_save
+   set%verbose = verbose_save
+   set%silent = silent_save
+
+   call delete_file('xtblmoinfo')
+   call delete_file('lmocent.coord')
+   call delete_file('xtbscreen.xyz')
+
+   call env%check(exitRun)
+   call check_(error, .not.exitRun)
+   if (allocated(error)) return
+
+   ! Molecular data is stored even without localized orbitals
+   call check_(error, allocated(res%iff_results))
+   if (allocated(error)) return
+   call check_(error, res%iff_results%nlmo, 0)
+   if (allocated(error)) return
+   call check_(error, res%iff_results%at(1), 11)
+   if (allocated(error)) return
+   call check_(error, res%iff_results%q(1), 1.0_wp, thr=thr)
+   if (allocated(error)) return
+   ! Non-existing HOMO is placed at an unrealistically low energy
+   call check_(error, res%iff_results%ehomo < -999.0_wp, &
+      & "Placeholder energy expected for the non-existing HOMO")
+   if (allocated(error)) return
+
+end subroutine test_lmo_no_occupied
+
+
+subroutine setup_ammonia_pbc(mol)
+   use xtb_mctc_convert, only : aatoau
+   use xtb_type_molecule, only : TMolecule, init
+   type(TMolecule), intent(out) :: mol
+
+   integer, parameter :: nat = 16
+   integer, parameter :: at(nat) = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 7, 7, 7, 7]
+   real(wp), parameter :: lattice_aa(3, 3) = reshape([ &
+      & 5.0133599999999996_wp, 0.0_wp, 0.0_wp, &
+      & 0.0_wp, 5.0133599999999996_wp, 0.0_wp, &
+      & 0.0_wp, 0.0_wp, 5.0133599999999996_wp], [3, 3])
+   real(wp), parameter :: xyz_aa(3, nat) = reshape([ &
+      & 2.1985588943999996_wp, 1.7639005823999998_wp, 0.8801454815999999_wp, &
+      & 1.7639005823999998_wp, 0.8801454815999999_wp, 2.1985588943999996_wp, &
+      & 0.8801454815999999_wp, 2.1985588943999996_wp, 1.7639005823999998_wp, &
+      & 4.8411510839999998_wp, 1.6194155471999998_wp, 4.9398140088000000_wp, &
+      & 4.3563090384000001_wp, 2.4998116967999997_wp, 3.6324801215999996_wp, &
+      & 3.5195792543999995_wp, 1.1535741359999998_wp, 4.0840334567999994_wp, &
+      & 4.0840334567999994_wp, 3.5195792543999995_wp, 1.1535741359999998_wp, &
+      & 4.9398140088000000_wp, 4.8411510839999998_wp, 1.6194155471999998_wp, &
+      & 3.6324801215999996_wp, 4.3563090384000001_wp, 2.4998116967999997_wp, &
+      & 2.4998116967999997_wp, 3.6324801215999996_wp, 4.3563090384000001_wp, &
+      & 1.1535741359999998_wp, 4.0840334567999994_wp, 3.5195792543999995_wp, &
+      & 1.6194155471999998_wp, 4.9398140088000000_wp, 4.8411510839999998_wp, &
+      & 1.3746131783999997_wp, 1.3746131783999997_wp, 1.3746131783999997_wp, &
+      & 3.9981545999999994_wp, 1.9910559239999999_wp, 4.4636450759999997_wp, &
+      & 4.4636450759999997_wp, 3.9981545999999994_wp, 1.9910559239999999_wp, &
+      & 1.9910559239999999_wp, 4.4636450759999997_wp, 3.9981545999999994_wp], [3, nat])
+
+   call init(mol, at, xyz_aa * aatoau, lattice=lattice_aa * aatoau)
+end subroutine setup_ammonia_pbc
+
+
+subroutine test_gfn1_pbc(error)
+   use xtb_type_molecule, only : TMolecule
+   use xtb_type_restart, only : TRestart
+   use xtb_type_data, only : scc_results
+   use xtb_type_environment, only : TEnvironment, init
+
+   type(error_type), allocatable, intent(out) :: error
+   type(TMolecule) :: mol
+   type(TRestart) :: chk
+   type(TEnvironment) :: env
+   type(scc_results) :: res
+   type(TTBLiteCalculator) :: calc
+   real(wp) :: energy, sigma(3, 3), hl_gap
+   real(wp), allocatable :: gradient(:, :)
+   logical :: exitRun
+
+   if (.not.get_xtb_feature('tblite')) then
+      call skip_test(error, "xtb not compiled with tblite support")
+      return
+   end if
+
+   call init(env)
+   call setup_ammonia_pbc(mol)
+   allocate(gradient(3, mol%n))
+
+   call newTBLiteCalculator(env, mol, calc, TTBLiteInput(method="gfn1"))
+   call newTBLiteWavefunction(env, mol, calc, chk)
+   call calc%singlepoint(env, mol, chk, 0, .false., energy, gradient, sigma, &
+      & hl_gap, res)
+
+   call env%check(exitRun)
+   call check_(error, .not.exitRun)
+   if (allocated(error)) return
+
+   call check_(error, energy, -19.358837703807_wp, thr=thr)
+   if (allocated(error)) return
+   call check_(error, norm2(gradient), 0.081739426745_wp, thr=thrg)
+   if (allocated(error)) return
+   call check_(error, norm2(sigma) > 1.0e-3_wp, "Expected non-zero lattice stress tensor")
+end subroutine test_gfn1_pbc
+
+
+subroutine test_gfn2_pbc(error)
+   use xtb_type_molecule, only : TMolecule
+   use xtb_type_restart, only : TRestart
+   use xtb_type_data, only : scc_results
+   use xtb_type_environment, only : TEnvironment, init
+
+   type(error_type), allocatable, intent(out) :: error
+   type(TMolecule) :: mol
+   type(TRestart) :: chk
+   type(TEnvironment) :: env
+   type(scc_results) :: res
+   type(TTBLiteCalculator) :: calc
+   real(wp) :: energy, sigma(3, 3), hl_gap
+   real(wp), allocatable :: gradient(:, :)
+   logical :: exitRun
+
+   if (.not.get_xtb_feature('tblite')) then
+      call skip_test(error, "xtb not compiled with tblite support")
+      return
+   end if
+
+   call init(env)
+   call setup_ammonia_pbc(mol)
+   allocate(gradient(3, mol%n))
+
+   call newTBLiteCalculator(env, mol, calc, TTBLiteInput(method="gfn2"))
+   call newTBLiteWavefunction(env, mol, calc, chk)
+   call calc%singlepoint(env, mol, chk, 0, .false., energy, gradient, sigma, &
+      & hl_gap, res)
+
+   call env%check(exitRun)
+   call check_(error, .not.exitRun)
+   if (allocated(error)) return
+
+   call check_(error, energy, -17.727515583878_wp, thr=thr)
+   if (allocated(error)) return
+   call check_(error, norm2(gradient), 0.058756613867_wp, thr=thrg)
+   if (allocated(error)) return
+   call check_(error, norm2(sigma) > 1.0e-3_wp, "Expected non-zero lattice stress tensor")
+end subroutine test_gfn2_pbc
+
+
+subroutine test_reject_native_pbc(error)
+   use xtb_type_molecule, only : TMolecule
+   use xtb_type_environment, only : TEnvironment, init
+   use xtb_type_calculator, only : TCalculator
+   use xtb_main_setup, only : newCalculator
+   use xtb_setparam, only : set, p_ext_xtb
+
+   type(error_type), allocatable, intent(out) :: error
+   type(TMolecule) :: mol
+   type(TEnvironment) :: env
+   class(TCalculator), allocatable :: calc
+   logical :: exitRun
+   character(len=:), allocatable :: err_msg
+   integer :: mode_save, gfn_save, method
+
+   call setup_ammonia_pbc(mol)
+   mode_save = set%mode_extrun
+   gfn_save = set%gfn_method
+
+   do method = 1, 2
+      call init(env)
+      if (allocated(calc)) deallocate(calc)
+      set%mode_extrun = p_ext_xtb
+      set%gfn_method = method
+
+      call newCalculator(env, mol, calc, "", .false., 1.0_wp)
+      call env%check(exitRun)
+      call check_(error, exitRun, .true.)
+      if (allocated(error)) exit
+
+      call env%getLog(err_msg)
+      if (index(err_msg, "Native periodic GFN1-xTB and GFN2-xTB calculations are deprecated and unsupported") == 0) then
+         call test_failed(error, "Missing native periodic GFN1/GFN2 deprecation message")
+         exit
+      end if
+      if (index(err_msg, "--tblite") == 0) then
+         call test_failed(error, "Error message does not recommend --tblite")
+         exit
+      end if
+   end do
+
+   set%mode_extrun = mode_save
+   set%gfn_method = gfn_save
+end subroutine test_reject_native_pbc
 
 end module test_tblite

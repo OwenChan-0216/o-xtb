@@ -83,7 +83,7 @@ foreach(t IN LISTS tests)
   list(APPEND test-srcs "test_${t}.f90")
 endforeach()
 # add PTB explicitly since it is not part of the tests list (different ending)
-list(APPEND test-srcs "test_ptb.F90")
+list(APPEND test-srcs "test_ptb.F90" "test_fermi.F90")
 
 
 # executable
@@ -133,14 +133,17 @@ set_tests_properties(
   PROPERTIES
   ENVIRONMENT "XTBPATH=${PROJECT_SOURCE_DIR};OMP_NUM_THREADS=1"
 )
-# add PTB explicitly since it is not part of the tests list
-add_test("${PROJECT_NAME}/ptb"
-  "${PROJECT_NAME}-tester${CMAKE_EXECUTABLE_SUFFIX}" "ptb")
-set_tests_properties(
-  "${PROJECT_NAME}/ptb"
-  PROPERTIES
-  ENVIRONMENT "XTBPATH=${PROJECT_SOURCE_DIR}"
-)
+# add PTB and fermi explicitly since they have special source filenames and
+# are not part of the tests list.
+foreach(t IN ITEMS ptb fermi)
+  add_test("${PROJECT_NAME}/${t}"
+    "${PROJECT_NAME}-tester${CMAKE_EXECUTABLE_SUFFIX}" "${t}")
+  set_tests_properties(
+    "${PROJECT_NAME}/${t}"
+    PROPERTIES
+    ENVIRONMENT "XTBPATH=${PROJECT_SOURCE_DIR}"
+  )
+endforeach()
 
 # xtb (the command line program built by the top level project).
 #
@@ -356,9 +359,9 @@ if(NOT energy_compiled STREQUAL energy_file)
     "the compiled-in GFN0 parameter set differs from param_gfn0-xtb.txt\n"
     "  compiled-in: ${energy_compiled}\n  file based:  ${energy_file}")
 endif()
-if(NOT energy_compiled MATCHES "^-4\\.3619869995")
+if(NOT energy_compiled MATCHES "^-4\\.3619870066")
   message(FATAL_ERROR
-    "GFN0 energy without a parameter file is ${energy_compiled}, expected -4.3619869995...")
+    "GFN0 energy without a parameter file is ${energy_compiled}, expected -4.3619870066...")
 endif()
 ]=])
 add_test("xtb/landscape-gfn0-compiled-in"
@@ -3940,7 +3943,7 @@ if(NOT EXISTS "${RUNDIR}/landscape_sp.json")
   message(FATAL_ERROR "--ljson with the default run type wrote no landscape_sp.json\n${output}")
 endif()
 file(READ "${RUNDIR}/landscape_sp.json" document)
-foreach(needle "\"format\": 2" "\"task\": \"sp\"" "\"n_atoms\": 3" "\"energy\": " "\"geometry\": {" "\"unit\": \"bohr\"" "\"provenance\": {" "\"oxtb_version\": \"0.4.0\"" "\"engine_version\": \"6.7.1\"" "\"input_file\": ")
+foreach(needle "\"format\": 2" "\"task\": \"sp\"" "\"n_atoms\": 3" "\"energy\": " "\"geometry\": {" "\"unit\": \"bohr\"" "\"provenance\": {" "\"oxtb_version\": \"0.4.0\"" "\"engine_version\": \"6.8.0\"" "\"input_file\": ")
   string(FIND "${document}" "${needle}" found)
   if(found EQUAL -1)
     message(FATAL_ERROR "landscape_sp.json lacks ${needle}\n${document}")

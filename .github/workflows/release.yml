@@ -235,7 +235,7 @@ jobs:
             install -m 644 "${SRC_DIR}/COPYING" "${SRC_DIR}/COPYING.LESSER" \
                "${stage}/share/doc/o-xtb/"
             cat > "${stage}/README.txt" <<EOF
-            o-xtb ${VERSION} - a modified xTB 6.7.1 (GFN0-xTB, GFN1-xTB, GFN2-xTB, GFN-FF)
+            o-xtb ${VERSION} - a modified xTB 6.8.0 (GFN0-xTB, GFN1-xTB, GFN2-xTB, GFN-FF)
 
             This is the only supported distribution form of tag v${VERSION}: the
             source at that tag builds these bytes, and a copy of the executable
@@ -400,7 +400,7 @@ jobs:
             cp "$SRC_DIR/man/xcontrol.7" "$stage/share/man/man7/"
             cp "$SRC_DIR/COPYING" "$SRC_DIR/COPYING.LESSER" "$stage/share/doc/o-xtb/"
             cat > "$stage/README.txt" <<EOF
-            o-xtb ${VERSION} - a modified xTB 6.7.1 (GFN0-xTB, GFN1-xTB, GFN2-xTB, GFN-FF)
+            o-xtb ${VERSION} - a modified xTB 6.8.0 (GFN0-xTB, GFN1-xTB, GFN2-xTB, GFN-FF)
 
             This is the only supported distribution form of tag v${VERSION}: the
             source at that tag builds these bytes, and a copy of the executable
@@ -446,7 +446,7 @@ jobs:
          GH_TOKEN: ${{ github.token }}
          # The release title, in one place: the `gh release create` below and the
          # dry run's printed command must not be able to drift apart.
-         TITLE: o-xtb ${{ needs.prepare.outputs.version }} - xTB 6.7.1 engine
+         TITLE: o-xtb ${{ needs.prepare.outputs.version }} - xTB 6.8.0 engine
       steps:
          # This job resolves the repository through git, like every other `gh`
          # invocation, so it needs a real checkout: without one `gh` exits 1 with
@@ -492,7 +492,7 @@ jobs:
             path: dist/SHA256SUMS
             if-no-files-found: error
          # The release body.  Its obligations, from LGPL-3.0 section 4 and
-         # GPL-3.0 section 5(a): say the program is a **modified** xTB 6.7.1, name
+         # GPL-3.0 section 5(a): say the program is a **modified** xTB 6.8.0, name
          # the licence as LGPL-3.0-or-later, point at the source **at this tag**
          # (that is what discharges the source obligation, since the source is
          # public here), ship both licence texts inside the archives, and name the
@@ -501,9 +501,9 @@ jobs:
            run: |
             set -euo pipefail
             cat > notes.md <<EOF
-            o-xtb ${VERSION} - a modified xTB 6.7.1 engine
+            o-xtb ${VERSION} - a modified xTB 6.8.0 engine
 
-            This is **o-xtb**, a modified xTB **6.7.1** (the GFN0-xTB, GFN1-xTB,
+            This is **o-xtb**, a modified xTB **6.8.0** (the GFN0-xTB, GFN1-xTB,
             GFN2-xTB and GFN-FF engine of grimme-lab/xtb at that release) with the
             o-xtb potential-energy-surface task suite added: sp, opt, scan, ts and
             irc, plus a numerical Hessian, vibrational frequencies, thermodynamics

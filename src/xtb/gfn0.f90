@@ -15,14 +15,7 @@
 ! You should have received a copy of the GNU Lesser General Public License
 ! along with xtb.  If not, see <https://www.gnu.org/licenses/>.
 
-! Modified by the o-xtb landscape task suite, 2026.
-
 !> GFN0-xTB parametrisation data
-!>
-!> Compiled-in equivalent of `param_gfn0-xtb.txt`: the global parameters
-!> (`gfn0Globals`, the `$globpar` block), the dispersion damping parameters
-!> (`gfn0Disp`) and the per-element tables, plus the routines that assemble
-!> them into a `TxTBData` instance.
 module xtb_xtb_gfn0
    use xtb_mctc_accuracy, only : wp
    use xtb_param_atomicrad, only : atomicRad
@@ -42,33 +35,30 @@ module xtb_xtb_gfn0
       module procedure :: initRepulsion
       module procedure :: initDispersion
       module procedure :: initCoulomb
+      module procedure :: initShortRange
       module procedure :: initHamiltonian
    end interface initGFN0
 
    real(wp), parameter :: enshell(4) = [0.6_wp, -0.1_wp, -0.2_wp, -0.2_wp]
    real(wp), parameter :: kshell(4) = [2.0000000_wp, 2.4868000_wp, 2.2700000_wp, 0.6000000_wp]
 
-   type(dftd_parameter), parameter :: gfn0Disp = dftd_parameter(&
-      s6=1.0_wp, s8=2.85_wp, a1=0.8_wp, a2=4.6_wp, s9=0.0_wp)
-
    type(TxTBParameter), parameter :: gfn0Globals = TxTBParameter( &
       kshell   = kshell, &
-      kdiff    = 1.1241000_wp, &
       kdiffa   = 0.0000000_wp, &
       kdiffb   =-0.1000000_wp, &
       enshell  = enshell, &
       enscale4 = 4.0000000_wp, &
       ipeashift= 1.7806900_wp, &
-      zcnf     = 0.0537000_wp, &
-      tscal    =-0.0129000_wp, &
-      kcn      = 3.4847000_wp, &
-      fpol     = 0.5097000_wp, &
+      srbshift = 0.0537000_wp, &
+      srbpre   =-0.0129000_wp, &
+      srbexp   = 3.4847000_wp, &
+      srbken   = 0.5097000_wp, &
       ken      = 0.0000000_wp, &
       lshift   = 0.0000000_wp, &
       lshifta  = 0.0000000_wp, &
       split    = 0.0000000_wp, &
       zqf      = 0.0000000_wp, &
-      alphaj   = 1.1241000_wp, &
+      kdiff    = 1.1241000_wp, &
       kexpo    =-0.2000000_wp, &
       dispa    = 0.8000000_wp, &
       dispb    = 4.6000000_wp, &
@@ -759,18 +749,15 @@ subroutine initData(self)
    self%doi = '10.26434/chemrxiv.8326202.v1'
    self%level = 0
    self%nShell = nShell(:maxElem)
+   ! compare src/read_gfn_param.f90 line 158
    self%ipeashift = gfn0Globals%ipeashift * 0.1_wp
 
    call initGFN0(self%repulsion)
    call initGFN0(self%dispersion)
    call initGFN0(self%coulomb, self%nShell)
-   call initGFN0(self%hamiltonian, self%nShell)
-
    allocate(self%srb)
-   self%srb%shift = gfn0Globals%zcnf
-   self%srb%prefactor = gfn0Globals%tscal
-   self%srb%steepness = gfn0Globals%kcn
-   self%srb%enScale = gfn0Globals%fpol
+   call initGFN0(self%srb)
+   call initGFN0(self%hamiltonian, self%nShell)
 
 end subroutine initData
 
@@ -786,13 +773,14 @@ subroutine initRepulsion(self)
 end subroutine initRepulsion
 
 
-!> Dispersion contribution of GFN0-xTB
 subroutine initDispersion(self)
 
    !> Data instance
    type(TDispersionData), intent(out) :: self
 
-   self%dpar = gfn0Disp
+   self%dpar = dftd_parameter(s6=1.0_wp, s8=gfn0Globals%dispc, &
+      & a1=gfn0Globals%dispa, a2=gfn0Globals%dispb, s9=gfn0Globals%dispatm)
+   ! from src/read_gfn_param.f90 line 177-179
    self%g_a = 3.0_wp
    self%g_c = 2.0_wp
    self%wf  = 6.0_wp
@@ -810,12 +798,26 @@ subroutine initCoulomb(self, nShell)
    !>
    integer, intent(in) :: nShell(:)
 
+   self%gExp = gfn0Globals%alphaj
    self%electronegativity = eeqChi(1:maxElem)
    self%chemicalHardness = eeqGam(1:maxElem)
    self%kCN = eeqkCN(1:maxElem)
    self%chargeWidth = eeqAlp(1:maxElem)
 
 end subroutine initCoulomb
+
+
+subroutine initShortRange(self)
+
+   !> Data instance
+   type(TShortRangeData), intent(out) :: self
+
+   self%shift = gfn0Globals%srbshift
+   self%prefactor = gfn0Globals%srbpre
+   self%steepness = gfn0Globals%srbexp
+   self%enScale = gfn0Globals%srbken
+
+end subroutine initShortRange
 
 
 subroutine initHamiltonian(self, nShell)
@@ -832,13 +834,13 @@ subroutine initHamiltonian(self, nShell)
 
    mShell = maxval(nShell)
    self%angShell = angShell(:mShell, :maxElem)
-   self%wExp = 1.0_wp
 
    self%kScale = 0.5_wp*(spread(gfn0Globals%kShell,1,4)+spread(gfn0Globals%kShell,2,4))
    self%kDiff = gfn0Globals%kDiff
    self%enScale = 0.005_wp * (spread(gfn0Globals%enshell, 1, 4) &
       & + spread(gfn0Globals%enshell, 2, 4))
    self%enScale4 = gfn0Globals%enscale4
+   self%wExp = 1.0_wp
 
    self%electronegativity = electronegativity(:maxElem)
    self%atomicRad = atomicRad(:maxElem)
