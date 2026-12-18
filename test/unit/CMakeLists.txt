@@ -221,6 +221,29 @@ if(gfn0 MATCHES "10\\.26434/chemrxiv")
   message(FATAL_ERROR "the DOI line of ${param} was not replaced")
 endif()
 file(WRITE "${param}" "${gfn0}")
+# Establish the numerical reference dynamically with an explicit XTBPATH.
+# Comparing the energy strings avoids platform-specific floating point tools
+# while requiring identical printed precision and value for these deterministic
+# single-point runs.
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" -E env "XTBPATH=${SRCDIR}"
+          "${RUNDIR}/bin/${EXE_NAME}" "${INPUT}" --gfn 0 --sp --norestart
+          --namespace xtbpathexplicit
+  WORKING_DIRECTORY "${RUNDIR}"
+  RESULT_VARIABLE explicit_status
+  OUTPUT_VARIABLE explicit_output
+  ERROR_VARIABLE explicit_error
+)
+if(NOT explicit_status EQUAL 0)
+  message(FATAL_ERROR "oxtb --gfn 0 with explicit XTBPATH failed (status ${explicit_status})\n${explicit_output}\n${explicit_error}")
+endif()
+if(NOT explicit_output MATCHES "TOTAL ENERGY[ \t]+([-0-9.]+)[ \t]+Eh")
+  message(FATAL_ERROR "could not parse explicit-XTBPATH GFN0 energy\n${explicit_output}\n${explicit_error}")
+endif()
+set(explicit_energy "${CMAKE_MATCH_1}")
+if(explicit_output MATCHES "xtbpath-default-marker")
+  message(FATAL_ERROR "the fallback parameter file overrode explicit XTBPATH")
+endif()
 execute_process(
   COMMAND "${CMAKE_COMMAND}" -E env --unset=XTBPATH
           "${RUNDIR}/bin/${EXE_NAME}" "${INPUT}" --gfn 0 --sp --norestart
@@ -228,14 +251,18 @@ execute_process(
   WORKING_DIRECTORY "${RUNDIR}"
   RESULT_VARIABLE status
   OUTPUT_VARIABLE output
-  ERROR_VARIABLE output
+  ERROR_VARIABLE error
 )
 if(NOT status EQUAL 0)
-  message(FATAL_ERROR "oxtb --gfn 0 without XTBPATH failed (status ${status})\n${output}")
+  message(FATAL_ERROR "oxtb --gfn 0 without XTBPATH failed (status ${status})\n${output}\n${error}")
 endif()
-if(NOT output MATCHES "-4\\.366816412151")
+if(NOT output MATCHES "TOTAL ENERGY[ \t]+([-0-9.]+)[ \t]+Eh")
+  message(FATAL_ERROR "could not parse default-XTBPATH GFN0 energy\n${output}\n${error}")
+endif()
+set(default_energy "${CMAKE_MATCH_1}")
+if(NOT default_energy STREQUAL explicit_energy)
   message(FATAL_ERROR
-    "GFN0 energy without XTBPATH differs from the explicit XTBPATH value\n${output}")
+    "GFN0 energy without XTBPATH (${default_energy}) differs from explicit XTBPATH (${explicit_energy})\n${output}")
 endif()
 if(NOT output MATCHES "xtbpath-default-marker")
   message(FATAL_ERROR
