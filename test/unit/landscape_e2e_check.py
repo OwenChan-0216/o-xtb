@@ -164,7 +164,9 @@ TASK_ARGS = {
              "--lscan-step", "5", "--lscan-nstep", "1", "--lscan-level", "loose"],
     "scan2d": ["--lscan", "--lscan-ndim", "2",
                "--lscan-coord", "distance", "--lscan-atoms", "1,2",
-               "--lscan-step", "2", "--lscan-nstep", "1",
+               # Stretching an O-H bond by 2 angstroms is too large
+               # for reliable SCC convergence; keep the 2x2 grid local.
+               "--lscan-step", "0.05", "--lscan-nstep", "1",
                "--lscan-coord2", "angle", "--lscan-atoms2", "2,1,3",
                "--lscan-step2", "5", "--lscan-nstep2", "1",
                "--lscan-level", "loose"],
