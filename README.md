@@ -36,7 +36,7 @@ suite task is built on the same xTB calculator (`class(TCalculator)`) and reuses
 its energy, gradient and numerical Hessian, so the underlying GFN methods and
 parameters are unchanged.
 
-Product version `0.4.0`, engine xTB `6.8.0`.
+Product version `0.5.0`, engine xTB `6.8.0`.
 
 Names: the command and the project are `oxtb` / `o-xtb`, but output file names
 keep their historical xTB spellings (`xtbopt.xyz`, `xtbscan.log`,
