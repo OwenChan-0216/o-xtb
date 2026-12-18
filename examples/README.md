@@ -16,10 +16,16 @@ The examples were produced with the installed release:
 OxTB version 0.1.0   (xTB engine 6.7.1)   Compiled on 2026/10/16 from 8a0ad67
 ```
 
-The current release is **0.4.0**.  Since the examples were produced the version string has moved
+The current release is **0.5.0** with xTB **6.8.0**. The archived runs above use
+xTB 6.7.1. Re-run the examples for current numerical results, especially Hessians
+and frequencies. The comparison below applies only through 0.4.0.
+
+### Historical comparison through 0.4.0
+
+Between the recorded runs and 0.4.0 the version string moved
 six times (`0.1.0` -> `0.2.0` -> `0.2.1` -> `0.3.0` -> `0.3.1` -> `0.3.2` -> `0.4.0`), which changes
 only the `OxTB version` line of the banner and the `oxtb_version` field of the `--ljson` provenance
-block.  The changes under `src/` in the range `8a0ad67..HEAD` are one guard in `src/disp/dftd4.F90`
+block.  The changes under `src/` in the range `8a0ad67..23e63f1` are one guard in `src/disp/dftd4.F90`
 (`zeta`/`dzeta`: `qmod.lt.0` -> `qmod.le.0`), which fires only when a Mulliken charge is **exactly**
 zero, the help/CLI plumbing of the machine-readable `--help-values` value sets (`src/xhelp.f90`,
 `src/prog/main.F90`), which does not touch the energy, gradient or Hessian code, the suite's own
