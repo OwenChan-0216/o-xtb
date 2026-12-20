@@ -783,6 +783,7 @@ subroutine model_hessian_compute(self, env, mol, chk, calc, hess, step, odlr, fi
    class(TModelHessian), allocatable :: model
    type(modhess_setvar) :: modh
    integer :: n
+   logical :: failed
 
    final_err = 0.0_wp
    self%n_eval = 0
@@ -803,6 +804,8 @@ subroutine model_hessian_compute(self, env, mol, chk, calc, hess, step, odlr, fi
    allocate(model, source=newLindhD2ModelHessian(modh))
    hess = 0.0_wp
    call model%compute(env, mol%xyz, n, hess, mol%at)
+   call env%check(failed)
+   if (failed) return
    hess = 0.5_wp*(hess + transpose(hess))
 
 end subroutine model_hessian_compute

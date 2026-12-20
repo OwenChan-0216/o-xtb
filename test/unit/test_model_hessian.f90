@@ -1,6 +1,7 @@
 ! This file is part of xtb.
 !
 ! Copyright (C) 2026 Leopold M. Seidler
+! Modified by the o-xtb landscape task suite, 2026.
 !
 ! xtb is free software: you can redistribute it and/or modify it under
 ! the terms of the GNU Lesser General Public License as published by
@@ -72,6 +73,7 @@ subroutine collect_model_hessian(testsuite)
       new_unittest("swart_mgh2", test_swart_mgh2), &
       ! Misc
       new_unittest("model_hessian_dense", test_model_hessian_dense), &
+      new_unittest("d2-element-range", test_d2_element_range), &
       new_unittest("model_hessian_charge", test_model_hessian_charge), &
       new_unittest("lindh_bend_scale_invariance", test_lindh_bend_scale_invariance), &
       new_unittest("eeq_addition", test_eeq_addition), &
@@ -155,6 +157,33 @@ subroutine new_model_hessian(variant, modh, model_hessian)
    end select
 end subroutine new_model_hessian
 
+
+!> Check the last D2 element and both invalid boundaries on X-H at 3 bohr.
+subroutine test_d2_element_range(error)
+   type(error_type), allocatable, intent(out) :: error
+   class(TModelHessian), allocatable :: model
+   real(wp) :: xyz(3,2), hess(6,6)
+   integer :: z, variant
+   logical :: failed
+   xyz = 0.0_wp
+   xyz(1,2) = 3.0_wp
+   do variant = VAR_LINDH_D2, VAR_SWART
+      call new_model_hessian(variant, default_modh(), model)
+      do z = 0, 103
+         if (z > 0 .and. z < 86) cycle
+         block
+            type(TEnvironment) :: env
+            call init(env)
+            call model%compute(env, xyz, 2, hess, [1,z])
+            call env%check(failed)
+         end block
+         call check(error, failed .eqv. (z /= 86))
+         if (allocated(error)) return
+         call check(error, any(abs(hess) > 0.0_wp) .eqv. (z == 86))
+         if (allocated(error)) return
+      end do
+   end do
+end subroutine test_d2_element_range
 
 !> Check packed and dense generic model Hessian interfaces are equivalent
 subroutine test_model_hessian_dense(error)

@@ -2,6 +2,7 @@
 !
 ! Copyright (C) 2017-2020 Stefan Grimme
 ! Copyright (C) 2026 Leopold M. Seidler
+! Modified by the o-xtb landscape task suite, 2026.
 !
 ! xtb is free software: you can redistribute it and/or modify it under
 ! the terms of the GNU Lesser General Public License as published by
@@ -130,6 +131,12 @@ subroutine compute_packed(self, env, xyz, n, hess, at)
    logical, allocatable :: lcutoff(:, :)
 
    hess = 0.0_wp
+   ! All internal models look up both tables in stretch, even for s6 = 0.
+   if (any(at < 1) .or. any(at > min(size(d2_c6), size(d2_vander)))) then
+      call env%error('Atomic number outside the D2 model Hessian tables; use a numerical Hessian', &
+         & 'model_hessian_internal')
+      return
+   end if
    allocate(lcutoff(n, n), source=.false.)
 
    kd = self%kd / self%kr

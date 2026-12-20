@@ -331,6 +331,8 @@ subroutine fire &
    if (opt%precon) then
       if (minpr) write(env%unit,'(" * calculating model hessian...")')
       call modhes(env,calc,set%mhset,molopt%n,molopt%xyz,molopt%at,hessp,pr)
+      call env%check(fail)
+      if (fail) return
       if(fixset%n.gt.0)then
          ! exact fixing
          call projectFixedAtoms(hessp,molopt,fixset%atoms(:fixset%n))
@@ -646,6 +648,8 @@ subroutine l_ancopt &
    if (profile) call timer%measure(2,"model hessian")
    if (minpr) write(env%unit,'(" * calculating model hessian...")')
    call modhes(env,calc,set%mhset,molopt%n,molopt%xyz,molopt%at,hessp,pr)
+   call env%check(fail)
+   if (fail) return
 
    ! Project translation, rotation and fixed atoms
     if(fixset%n.gt.0)then
