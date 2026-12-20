@@ -6,5 +6,6 @@ list(APPEND srcs
   "${dir}/basis_data.f90"
   "${dir}/d4_data.f90"
   "${dir}/parameters.f90"
+  "${dir}/basis.f90"
 )
 set(srcs ${srcs} PARENT_SCOPE)
