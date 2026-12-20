@@ -37,6 +37,7 @@ program tester
    use test_gfnff, only : collect_gfnff
    use test_gxtb_parameters, only : collect_gxtb_parameters
    use test_gxtb_basis, only : collect_gxtb_basis
+   use test_gxtb_integrals, only : collect_gxtb_integrals
    use test_hessian, only : collect_hessian
    use test_iff, only : collect_iff
    use test_landscape_api, only : collect_landscape_api
@@ -98,6 +99,7 @@ program tester
       new_testsuite("gfnff", collect_gfnff), &
       new_testsuite("gxtb-parameters", collect_gxtb_parameters), &
       new_testsuite("gxtb-basis", collect_gxtb_basis), &
+      new_testsuite("gxtb-integrals", collect_gxtb_integrals), &
       new_testsuite("hessian", collect_hessian), &
       new_testsuite("iff", collect_iff), &
       new_testsuite("landscape-api", collect_landscape_api), &

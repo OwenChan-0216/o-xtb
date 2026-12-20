@@ -38,6 +38,7 @@ set(
   "gfnff"
   "gxtb-parameters"
   "gxtb-basis"
+  "gxtb-integrals"
   "hessian"
   "iff"
   "landscape-api"
