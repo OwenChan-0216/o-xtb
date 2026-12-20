@@ -35,6 +35,7 @@ program tester
    use test_gfn1, only : collect_gfn1
    use test_gfn2, only : collect_gfn2
    use test_gfnff, only : collect_gfnff
+   use test_gxtb_parameters, only : collect_gxtb_parameters
    use test_hessian, only : collect_hessian
    use test_iff, only : collect_iff
    use test_landscape_api, only : collect_landscape_api
@@ -94,6 +95,7 @@ program tester
       new_testsuite("gfn1", collect_gfn1), &
       new_testsuite("gfn2", collect_gfn2), &
       new_testsuite("gfnff", collect_gfnff), &
+      new_testsuite("gxtb-parameters", collect_gxtb_parameters), &
       new_testsuite("hessian", collect_hessian), &
       new_testsuite("iff", collect_iff), &
       new_testsuite("landscape-api", collect_landscape_api), &

@@ -36,6 +36,7 @@ set(
   "gfn1"
   "gfn2"
   "gfnff"
+  "gxtb-parameters"
   "hessian"
   "iff"
   "landscape-api"
@@ -3858,6 +3859,13 @@ set_tests_properties(
 # JSON parser, so they are driven by the Python interpreter instead of a
 # `cmake -P` script.
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+
+# Compare the compiled arrays, not a hash of generated source formatting.
+add_executable(gxtb-table-dump gxtb_table_dump.f90)
+target_link_libraries(gxtb-table-dump PRIVATE "lib-${PROJECT_NAME}-static")
+add_test(NAME "${PROJECT_NAME}/gxtb-tables"
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/gxtb_table_check.py"
+          "$<TARGET_FILE:gxtb-table-dump>")
 
 # The precision oracle of the performance campaign
 # (`docs/_simplify-recon/221-step0-benchmark-and-s2.md`): the delivered numbers,
