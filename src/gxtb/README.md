@@ -1,4 +1,4 @@
-# g-xTB 2.0.1 data layer (P1)
+# g-xTB 2.0.1 data, basis and integrals (P1–P2)
 
 This is **not** a runnable calculator or a new CLI option. `xtb_gxtb_parameters`
 provides `get_gxtb_element(env, z, element)` for H–Lr. Check `env` before using
@@ -9,6 +9,40 @@ occupations as supplied; do not infer them from the GFN2 core count. `nao`
 counts spherical functions. The two weight vectors are ordered `(linear,
 quadratic, sqrt-CN, q*CN)`; do not multiply the quadratic entry by the H0
 linear scale. Primitive coefficients are **not** normalized contractions.
+
+## Basis and moment interfaces
+
+`build_gxtb_basis(env, at, q, cn, basis)` consumes **EEQ-BC charges** and the
+**basis CN**, both supplied by the caller. Neither the SCF charges nor the
+revD4 CN can replace them. Rebuild when geometry or these inputs change.
+`basis%scf` and `basis%h0` share a one-based AO layout: `first_shell(atom)`
+and `first_ao(shell)` have end sentinels, `shell_atom` and `ao_shell` map back.
+Both bases use the SCF minimum exponent for the molecular distance cutoff
+`min(40,sqrt(50/min_alpha))` in bohr. H0 has different exponents and charge
+weights. `q_scf` and `q_h0` carry `value`, `dq`, `dcn`. The regularized CN
+term is `sqrt(CN+1e-12)-1e-6`.
+
+For each contraction, `coeff` includes the normalization of the Cartesian
+x^l primitive and of the contracted function. `dc` is its derivative with
+respect to the **effective** charge. `gxtb_shell_pair(env,ci,cj,vec,block,dr,dqi,dqj)`
+uses `vec=Ri-Rj` (bohr), the first center as moment origin, and spherical
+components ordered by m from −l to +l (p: y,z,x). `block(component,i,j)`
+is zero padded to (10,7,7): S, Dx,Dy,Dz and traceless Qxx,Qxy,Qyy,Qxz,Qyz,Qzz.
+`dr(:,:,:,k)` includes the moving origin and holds the charges fixed; the
+other center has the opposite derivative. `dqi` and `dqj` are separate
+partials, including both contributions when the centers coincide. To obtain
+a geometry derivative add the effective-charge response via `dq` and `dcn`
+for each center. These routines do not solve the charge equations.
+
+`build_gxtb_moments(env,basis,xyz,moments,s_h0)` takes `(3,nat)` coordinates
+in bohr. `moments%s`, `%dipole` and `%quadrupole` have the AO indices first,
+then the component where applicable. Both directions of S are averaged;
+dipole and quadrupole blocks are **not** symmetric because their origins
+change. Optional `s_h0` is the symmetric H0-basis overlap **before** any
+Hamiltonian scaling. The pair routine screens individual primitives at
+exponent 25; callers iterating over pairs must also apply `basis%cutoff`.
+No dense molecular derivative tensors are allocated. Check `env` before
+using outputs. See `test/inputs/gxtb/README.md` for the matrix oracle.
 
 ## Provenance and layout
 

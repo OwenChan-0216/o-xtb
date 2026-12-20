@@ -1,5 +1,40 @@
 # g-xTB 2.0.1 molecular references
 
+## P2 ordered AO matrices
+
+`moments.dat` is the stdout of `moments.rs`, a **test-only** exporter using
+`axtb` and `axtb-gxtb` at `296b286`. It is a synthetic H/O/Ce arrangement,
+not an SCF benchmark. The first record is atom count, AO count and molecular
+pair cutoff (bohr). The next three rows give Z, Cartesian coordinates (bohr),
+supplied test charge, basis CN, SCF effective charge and H0 effective charge.
+P2 passes those CN values as inputs. P3 can check their construction.
+
+The remaining 441 records cover **every ordered AO pair** with the second
+index varying fastest. Each contains S, H0-basis S, Dx, Dy, Dz, Qxx, Qxy, Qyy,
+Qxz, Qyz and Qzz in atomic units, about the atom of the first AO. The Rust
+exporter calls the independent reference assembly; no production o-xtb
+routines are used to generate the fixture. CMake stages the data only, and
+`o-xtb/gxtb-matrices` checks the 4,851 values to 1e-10 absolute error.
+
+To reproduce offline with an already cached reference checkout (Bash, from
+this repository root; the temporary example never modifies the checkout):
+
+```bash
+(
+  set -eu
+  temp=$(mktemp -d); trap 'rm -rf "$temp"' EXIT
+  ax=../../rust/axtb
+  cp -r "$ax"/{Cargo.toml,Cargo.lock,crates,third_party,README.md} "$temp/"
+  mkdir -p "$temp/crates/gxtb/examples"
+  cp test/inputs/gxtb/moments.rs "$temp/crates/gxtb/examples/moments.rs"
+  cargo run --manifest-path "$temp/Cargo.toml" --locked --offline --quiet \
+    -p axtb-gxtb --example moments > "$temp/moments.dat"
+  diff -u test/inputs/gxtb/moments.dat "$temp/moments.dat"
+)
+```
+
+## Future calculator references
+
 `reference.json` holds raw total energies (Eh) and Cartesian gradients
 (Eh/bohr, **not forces**) in the given XYZ order (Å). These are future
 calculator targets, **not** results calculated by the P1 parameter module.

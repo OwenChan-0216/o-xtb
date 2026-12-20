@@ -1,0 +1,95 @@
+! SPDX-License-Identifier: LGPL-3.0-or-later
+!> Molecular AO moments for g-xTB 2.0.1 (Froitzheim et al., doi:10.26434/chemrxiv-2025-bjxvt).
+!> Ordered-pair convention of axtb 296b286, gxtb/src/basis.rs.
+module xtb_gxtb_matrices
+   use ieee_arithmetic, only : ieee_is_finite
+   use xtb_mctc_accuracy, only : wp
+   use xtb_type_environment, only : TEnvironment
+   use xtb_gxtb_basis, only : gxtb_basis
+   use xtb_gxtb_integrals, only : gxtb_shell_pair
+   implicit none
+   private
+   public :: gxtb_moments, build_gxtb_moments
+
+   !> SCF overlap (dimensionless), dipoles (bohr) and traceless quadrupoles
+   !> (bohr^2, xx xy yy xz yz zz). The first AO determines the moment origin.
+   type :: gxtb_moments
+      real(wp), allocatable :: s(:,:), dipole(:,:,:), quadrupole(:,:,:)
+   end type
+
+contains
+
+!> Assemble isolated-molecule matrices from a matching basis and xyz(3,n) in bohr.
+!> Optional s_h0 is the overlap of the H0 basis, NOT the H0 Hamiltonian.
+!> Request derivatives shell by shell instead of materializing a 3N stack of matrices.
+subroutine build_gxtb_moments(env,basis,xyz,moments,s_h0)
+   type(TEnvironment), intent(inout) :: env
+   type(gxtb_basis), intent(in) :: basis
+   real(wp), intent(in) :: xyz(:,:)
+   type(gxtb_moments), intent(out) :: moments
+   real(wp), allocatable, optional, intent(out) :: s_h0(:,:)
+   integer :: i, j, a, b, ia, ib, ni, nj, k, n, stat
+   real(wp) :: vec(3), block(10,7,7)
+   logical :: failed
+
+   n = basis%nao
+   if (n<=0 .or. any(shape(xyz)/=[3,basis%nat]) .or. .not.all(ieee_is_finite(xyz))) then
+      call env%error('Invalid basis or molecular coordinates', 'build_gxtb_moments')
+      return
+   end if
+   allocate(moments%s(n,n), moments%dipole(n,n,3), moments%quadrupole(n,n,6), stat=stat)
+   if (stat==0 .and. present(s_h0)) allocate(s_h0(n,n),stat=stat)
+   if (stat/=0) then
+      call env%error('Cannot allocate g-xTB AO moments', 'build_gxtb_moments')
+      return
+   end if
+   moments%s = 0.0_wp
+   moments%dipole = 0.0_wp
+   moments%quadrupole = 0.0_wp
+   if (present(s_h0)) s_h0 = 0.0_wp
+   do b=1,basis%nat
+      do a=1,basis%nat
+         vec = xyz(:,a)-xyz(:,b)
+         if (dot_product(vec,vec)>basis%cutoff**2) cycle
+         do j=basis%first_shell(b),basis%first_shell(b+1)-1
+            ib = basis%first_ao(j)
+            nj = basis%first_ao(j+1)-ib
+            do i=basis%first_shell(a),basis%first_shell(a+1)-1
+               ia = basis%first_ao(i)
+               ni = basis%first_ao(i+1)-ia
+               call gxtb_shell_pair(env,basis%scf(i),basis%scf(j),vec,block)
+               call env%check(failed)
+               if (failed) return
+               moments%s(ia:ia+ni-1,ib:ib+nj-1) = block(1,:ni,:nj)
+               do k=1,3
+                  moments%dipole(ia:ia+ni-1,ib:ib+nj-1,k) = block(1+k,:ni,:nj)
+               end do
+               do k=1,6
+                  moments%quadrupole(ia:ia+ni-1,ib:ib+nj-1,k) = block(4+k,:ni,:nj)
+               end do
+               if (present(s_h0)) then
+                  call gxtb_shell_pair(env,basis%h0(i),basis%h0(j),vec,block)
+                  call env%check(failed)
+                  if (failed) return
+                  s_h0(ia:ia+ni-1,ib:ib+nj-1) = block(1,:ni,:nj)
+               end if
+            end do
+         end do
+      end do
+   end do
+   ! Only S has the same origin in both directions. Preserve both D and Q blocks.
+   call average_overlap(moments%s)
+   if (present(s_h0)) call average_overlap(s_h0)
+end subroutine build_gxtb_moments
+
+pure subroutine average_overlap(s)
+   real(wp), intent(inout) :: s(:,:)
+   integer :: i,j
+   do j=1,size(s,2)
+      do i=1,j-1
+         s(i,j) = 0.5_wp*(s(i,j)+s(j,i))
+         s(j,i) = s(i,j)
+      end do
+   end do
+end subroutine average_overlap
+end module xtb_gxtb_matrices

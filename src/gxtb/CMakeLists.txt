@@ -8,5 +8,6 @@ list(APPEND srcs
   "${dir}/parameters.f90"
   "${dir}/basis.f90"
   "${dir}/integrals.f90"
+  "${dir}/matrices.f90"
 )
 set(srcs ${srcs} PARENT_SCOPE)
