@@ -1,6 +1,6 @@
 # Build and deploy the o-xtb documentation site to GitHub Pages.
 #
-# One build-and-deploy job.  `mkdocs build --strict` fails the job on a broken
+# Deploy only after the artifact-producing job has finished.  `mkdocs build --strict` fails the job on a broken
 # internal link or a navigation entry with no file; the separate external-link
 # step is deliberately non-blocking because `--strict` never checks external
 # URLs (it is the class of the dead help link this project once shipped).
@@ -27,9 +27,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 node24
 
@@ -79,5 +78,13 @@ jobs:
         with:
           path: docs/docs-site/site
 
+  # A separate job also permits retrying deployment without rebuilding.
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1 node24
