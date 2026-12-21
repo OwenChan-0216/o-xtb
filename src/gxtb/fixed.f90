@@ -5,6 +5,7 @@ module xtb_gxtb_fixed
    use ieee_arithmetic, only : ieee_is_finite
    use xtb_mctc_accuracy, only : wp
    use xtb_type_environment, only : TEnvironment
+   use xtb_gxtb_v201, only : ref_occ
    use xtb_gxtb_geometry, only : gxtb_geometry,prepare_gxtb_geometry
    use xtb_gxtb_basis, only : gxtb_basis,build_gxtb_basis
    use xtb_gxtb_matrices, only : gxtb_moments,build_gxtb_moments
@@ -14,12 +15,12 @@ module xtb_gxtb_fixed
    use xtb_gxtb_revd4, only : dispersion_terms
    implicit none
    private
-   public :: fixed_geometry,prepare_fixed,evaluate_fixed
+   public :: fixed_geometry,prepare_fixed,evaluate_fixed,initial_fock
    !> Consistent geometry snapshot. Rebuild for a change of coordinates or charge.
    type :: fixed_geometry
       private
       integer, allocatable :: z(:)
-      real(wp), allocatable :: xyz(:,:),scale(:,:),h(:,:,:)
+      real(wp), allocatable :: xyz(:,:),scale(:,:),h(:,:,:),eeq(:)
       type(gxtb_basis) :: b
       type(gxtb_moments) :: ints
    end type
@@ -52,9 +53,51 @@ subroutine prepare_fixed(env,z,xyz,charge,state,nao,core)
    if (failed) return
    state%xyz=xyz
    state%scale=g%scale
+   state%eeq=g%q
    state%z=z
    nao=state%b%nao
    core=g%core
+end subroutine
+
+!> Cold start: distribute EEQ-BC over reference occupations, with zero
+!> density, moments and spin. Return overlap, neutral electron count and
+!> initial Fock in Eh. This is not a physical density evaluation.
+subroutine initial_fock(env,state,s,neutral,fock)
+   type(TEnvironment), intent(inout) :: env
+   type(fixed_geometry), intent(in) :: state
+   real(wp), allocatable, intent(out) :: s(:,:),fock(:,:)
+   real(wp), intent(out) :: neutral
+   real(wp), allocatable :: zero(:,:),f(:,:,:),pot(:)
+   real(wp) :: e(7),ed(2)
+   integer :: n,a,i,j,k
+   logical :: failed
+   if (.not.allocated(state%z)) then
+      call env%error('Unprepared SCF geometry','initial_fock')
+      return
+   end if
+   associate(b=>state%b)
+      n=b%nao
+      allocate(zero(n,n),pot(b%nat))
+      zero=0.0_wp
+      s=state%ints%s
+      neutral=0.0_wp
+      do i=1,b%nsh
+         a=b%shell_atom(i)
+         neutral=neutral+ref_occ(i-b%first_shell(a)+1,state%z(a))
+      end do
+      call electrostatic_terms(env,state%z,state%xyz,state%scale,b,state%ints,zero,zero,e,f,guess=state%eeq)
+      call env%check(failed)
+      if (failed) return
+      call dispersion_terms(state%z,state%xyz,state%eeq,ed,pot)
+      fock=sum(state%h,dim=3)+sum(f(:,:,:6),dim=3)
+      do i=1,n
+         a=b%shell_atom(b%ao_shell(i))
+         do j=1,n
+            k=b%shell_atom(b%ao_shell(j))
+            fock(i,j)=fock(i,j)-0.5_wp*s(i,j)*(pot(a)+pot(k))
+         end do
+      end do
+   end associate
 end subroutine
 
 !> Evaluate 14 terms (Eh) and their nonzero Fock blocks (Eh). P=Pa+Pb,

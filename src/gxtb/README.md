@@ -1,4 +1,4 @@
-# g-xTB 2.0.1 through fixed-density energies (P1–P4)
+# g-xTB 2.0.1 through molecular SCF (P1–P5)
 
 This is **not** a runnable calculator or a new CLI option. `xtb_gxtb_parameters`
 provides `get_gxtb_element(env, z, element)` for H–Lr. Check `env` before using
@@ -9,6 +9,41 @@ occupations as supplied; do not infer them from the GFN2 core count. `nao`
 counts spherical functions. The two weight vectors are ordered `(linear,
 quadratic, sqrt-CN, q*CN)`; do not multiply the quadratic entry by the H0
 linear scale. Primitive coefficients are **not** normalized contractions.
+
+## Cold SCF
+
+`xtb_gxtb_scf` provides `run_gxtb_scf(env,z,xyz,charge,opts,res)` for an
+isolated molecule. `xyz(3,n)` is in bohr and charge in e. `scf_options()`
+uses 0 K, accuracy 1, a limit of 250 iterations, damping 0.2, seven DIIS
+vectors and `uhf=-1` (infer from parity). A nonnegative `uhf` specifies the
+number of unpaired electrons. It is not a multiplicity. No wavefunction
+restart, automatic temperature change or alternate method is used.
+
+The first Fock uses zero density and moments with EEQ-BC charges distributed
+in proportion to the shell reference populations. Subsequent steps use
+Mulliken charges. Iteration 1 uses the raw Fock, iterations 2 and 3 normally
+use damping. Starting with iteration 3, store the entire unmixed Fock and
+its difference from the preceding mixed Fock across both spins. Singular
+DIIS selects the latest raw Fock and increments `res%fallbacks`. The energy
+and RMS tests (`1e-6` Eh and `2e-5` Eh times accuracy) latch separately.
+A converged calculation returns the last **mixed** eigensystem, with no
+additional diagonalization of the Fock built from that density.
+
+Check `env` and `res%converged` before using a result. A limit failure is
+an error; the retained energy is diagnostic. `res%energy` in Eh includes
+`core`, all 14 `terms` below, and `entropy_term` (−TS). Only iterations
+`1:res%iterations` are defined in `energies`, `residual`, `electrons(spin,it)`
+and `occupations(orbital,spin,it)`. Restricted jobs have one spin-summed
+channel. `eps`, `coeff`, `density`, `mixed` and `overlap` are the final
+orbital energies, MO coefficients, AO density, mixed Fock and overlap.
+The cold solver currently uses the term-resolved P4 path; it is intended
+for numerical validation rather than large-system performance.
+
+**Multiple solutions:** convergence does not guarantee the lowest-energy
+state. At 7 Å and 300 K, H₂ has three restricted stationary densities.
+The off-diagonal AO density distinguishes solutions with nearly identical
+sorted occupations. Do not compare gradients across branches; see the
+[SCF fixtures](../../test/inputs/gxtb/README.md).
 
 ## Fixed-density evaluation
 

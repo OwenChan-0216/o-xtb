@@ -30,7 +30,8 @@ end function
 !> Outputs in Eh: orders 1:4, repulsion, AES (derivatives wrt P), spin
 !> (derivative wrt M). For alpha/beta combine with +/- the spin derivative.
 !> Supply P3 scale factors and P2 moments for the same geometry (bohr).
-subroutine electrostatic_terms(env,z,xyz,scale,b,ints,p,m,e,f,shell_charge,atom_charge)
+!> For the zero-density initial Fock only, supply EEQ-BC charges in e.
+subroutine electrostatic_terms(env,z,xyz,scale,b,ints,p,m,e,f,shell_charge,atom_charge,guess)
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),scale(:,:),p(:,:),m(:,:)
@@ -38,6 +39,7 @@ subroutine electrostatic_terms(env,z,xyz,scale,b,ints,p,m,e,f,shell_charge,atom_
    type(gxtb_moments), intent(in) :: ints
    real(wp), intent(out) :: e(7)
    real(wp), allocatable, optional, intent(out) :: shell_charge(:),atom_charge(:)
+   real(wp), optional, intent(in) :: guess(:)
    real(wp), allocatable, intent(out) :: f(:,:,:)
    real(wp), allocatable :: q(:),mag(:),qa(:),dip(:,:),quad(:,:),vs(:,:),va(:,:),vd(:,:),vq(:,:)
    real(wp) :: s
@@ -80,6 +82,17 @@ subroutine electrostatic_terms(env,z,xyz,scale,b,ints,p,m,e,f,shell_charge,atom_
       end do
       qa(a)=qa(a)+q(i)
    end do
+   if (present(guess)) then
+      if (size(guess)/=n.or.any(p/=0.0_wp).or.any(m/=0.0_wp).or.any(qa<=0.0_wp)) then
+         call env%error('Invalid zero-density EEQ-BC guess','electrostatic_terms')
+         return
+      end if
+      do i=1,h
+         a=b%shell_atom(i)
+         q(i)=q(i)/qa(a)*guess(a)
+      end do
+      qa=guess
+   end if
    if (present(shell_charge)) shell_charge=q
    if (present(atom_charge)) atom_charge=qa
    vs=0.0_wp

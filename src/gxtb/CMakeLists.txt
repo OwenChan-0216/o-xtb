@@ -15,5 +15,6 @@ list(APPEND srcs
   "${dir}/exchange.f90"
   "${dir}/revd4.f90"
   "${dir}/fixed.f90"
+  "${dir}/scf.f90"
 )
 set(srcs ${srcs} PARENT_SCOPE)
