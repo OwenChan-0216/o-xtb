@@ -1,5 +1,17 @@
 # g-xTB 2.0.1 molecular references
 
+## P3 geometry and charge response
+
+`geometry.dat` comes from `geometry.rs` at the same axtb revision as P2.
+Use the recipe below with `geometry` replacing `moments`. Each case starts
+with atom count, charge and core increment (Eh); zero atoms ends the file.
+Each row gives Z, xyz (bohr), main/basis/EEQ-BC CN, local and solved charges,
+repulsion alpha, IPEA/Hubbard/AES dipole multipliers, and the Cartesian
+derivative of the sum of charge, main CN and basis CN weighted by one-based
+atom index. The 109 cases cover all 103 elements, an isolated ion, charged
+fragments and the 25 bohr boundary. `o-xtb/gxtb-geometry` also differentiates
+a separate overlap-plus-scales probe via two five-point stencils.
+
 ## P2 ordered AO matrices
 
 `moments.dat` is the stdout of `moments.rs`, a **test-only** exporter using
