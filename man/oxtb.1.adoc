@@ -8,7 +8,7 @@ NAME
 ----
 
 oxtb - performs semiempirical quantummechanical calculations
-      (o-xtb 0.5.4, implementing the xTB 6.8.0 Hamiltonian and the
+      (o-xtb 0.5.5, implementing the xTB 6.8.0 Hamiltonian and the
       `xcontrol(7)` input of xTB 6.0 and newer)
 
 SYNOPSIS
