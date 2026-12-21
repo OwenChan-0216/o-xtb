@@ -10,5 +10,10 @@ list(APPEND srcs
   "${dir}/integrals.f90"
   "${dir}/matrices.f90"
   "${dir}/geometry.f90"
+  "${dir}/electrostatics.f90"
+  "${dir}/h0.f90"
+  "${dir}/exchange.f90"
+  "${dir}/revd4.f90"
+  "${dir}/fixed.f90"
 )
 set(srcs ${srcs} PARENT_SCOPE)

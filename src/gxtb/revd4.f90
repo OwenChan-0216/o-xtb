@@ -1,0 +1,122 @@
+! SPDX-License-Identifier: LGPL-3.0-or-later
+!> g-xTB 2.0.1 revD4, adapted from axtb 296b286 gxtb/src/revd4 and
+!> d4/src/model.rs. Froitzheim et al., doi:10.26434/chemrxiv-2025-bjxvt.
+module xtb_gxtb_revd4
+   use xtb_mctc_accuracy, only : wp
+   use xtb_mctc_constants, only : pi
+   use xtb_gxtb_shared, only : d4_tanh,d4_refcn,d4_refcovcn,k3_pair
+   use xtb_gxtb_v201, only : d4_refh,d4_refq,d4_rcov
+   use xtb_gxtb_d4_data, only : refn,r4_over_r2,refsys,ascale,hcount,sscale,secaiw,alphaiw
+   implicit none
+   private
+   public :: dispersion_terms
+   real(wp), parameter :: freq(*)=[1.e-6_wp,0.05_wp,0.1_wp,0.2_wp,0.3_wp,0.4_wp,0.5_wp,0.6_wp, &
+      & 0.7_wp,0.8_wp,0.9_wp,1.0_wp,1.2_wp,1.4_wp,1.6_wp,1.8_wp,2.0_wp,2.5_wp,3.0_wp,4.0_wp,5.0_wp,7.5_wp,10.0_wp]
+contains
+pure real(wp) function charge(z,q) result(val)
+   integer, intent(in) :: z
+   real(wp), intent(in) :: q
+   integer :: k
+   k=4*(z-1)
+   val=d4_tanh(k+1)+d4_tanh(k+2)*tanh(q*d4_tanh(k+3)+d4_tanh(k+4))
+end function
+
+! The Gaussian multiplicity uses rounded reference CN, but distances in
+! the weight exponent use reference covalent CN. Do not interchange them.
+pure function spectrum(z,other,cn) result(pol)
+   integer, intent(in) :: z,other
+   real(wp), intent(in) :: cn
+   real(wp) :: pol(23),w(7),wf,d,norm,sec,alpha(23)
+   integer :: k,n,r,g,bins(0:19),idx(7),mult,s
+   k=7*(z-1)
+   n=refn(z)
+   wf=k3_pair(103*(other-1)+z)
+   bins=0
+   bins(0)=1
+   do r=1,n
+      idx(r)=max(0,min(19,nint(d4_refcn(k+r))))
+      bins(idx(r))=bins(idx(r))+1
+   end do
+   w=0.0_wp
+   do r=1,n
+      mult=bins(idx(r))
+      d=cn-d4_refcovcn(k+r)
+      do g=1,mult*(mult+1)/2
+         w(r)=w(r)+exp(-g*wf*d*d)
+      end do
+   end do
+   norm=sum(w)
+   if (norm<=1.0_wp/huge(norm)) then
+      d=maxval(d4_refcovcn(k+1:k+n))
+      w(:n)=merge(1.0_wp,0.0_wp,abs(d4_refcovcn(k+1:k+n)-d)<1.e-12_wp)
+   else
+      w=w/norm
+   end if
+   pol=0.0_wp
+   do r=1,n
+      s=refsys(r,z)
+      if (s==0) cycle
+      sec=charge(s,d4_refh(k+r))/charge(s,0.0_wp)
+      alpha=ascale(r,z)*(alphaiw(:,r,z)-hcount(r,z)*sscale(s)*secaiw(:,s)*sec)
+      pol=pol+max(alpha,0.0_wp)*(w(r)/charge(z,d4_refq(k+r)))
+   end do
+end function
+
+!> Two-body energy and neutral three-body ATM energy in Eh, and the
+!> two-body potential dE/dq in Eh/e. Inputs: prepared geometry in bohr
+!> and atomic Mulliken charges, not the P3 EEQ-BC guess.
+subroutine dispersion_terms(z,xyz,q,e,potential)
+   integer, intent(in) :: z(:)
+   real(wp), intent(in) :: xyz(:,:),q(:)
+   real(wp), intent(out) :: e(2),potential(:)
+   real(wp), allocatable :: r2(:,:),pair(:,:),cn(:),r4(:),val(:),dv(:),neutral(:)
+   real(wp) :: r,rc,x,rho,re,kij,prod(23),a,b,c,ang,six
+   integer :: i,j,k,n
+   n=size(z)
+   allocate(r2(n,n),pair(n,n),cn(n),r4(n),val(n),dv(n),neutral(n))
+   cn=0.0_wp
+   pair=0.0_wp
+   e=0.0_wp
+   potential=0.0_wp
+   do i=1,n
+      val(i)=charge(z(i),q(i))
+      neutral(i)=charge(z(i),0.0_wp)
+      k=4*(z(i)-1)
+      x=tanh(q(i)*d4_tanh(k+3)+d4_tanh(k+4))
+      dv(i)=d4_tanh(k+2)*d4_tanh(k+3)*(1-x*x)
+      r4(i)=sqrt(0.5_wp*r4_over_r2(z(i))*sqrt(real(z(i),wp)))
+      do j=1,i-1
+         r2(i,j)=sum((xyz(:,i)-xyz(:,j))**2)
+         if (r2(i,j)>30.0_wp**2.or.r2(i,j)<1.e-12_wp) cycle
+         rc=d4_rcov(z(i))+d4_rcov(z(j))
+         x=0.5_wp*(1+erf(-7.5_wp*(sqrt(r2(i,j))-rc)/rc))
+         cn([i,j])=cn([i,j])+x
+      end do
+   end do
+   do i=1,n
+      do j=1,i-1
+         if (r2(i,j)>50.0_wp**2) cycle
+         r=sqrt(r2(i,j))
+         rho=sqrt(3*r4(i)*r4(j))
+         re=0.5_wp*8.5302496868_wp*(1+erf(-0.5395219242_wp*(r-0.654_wp*rho)))
+         ! Linearity permits weighting the two atomic spectra before quadrature.
+         prod=spectrum(z(i),z(j),cn(i))*spectrum(z(j),z(i),cn(j))
+         kij=1.5_wp/pi*sum((prod(2:)+prod(:22))*(freq(2:)-freq(:22)))
+         six=kij/(r+re)**6
+         if (r2(i,j)>=1.e-12_wp) then
+            e(1)=e(1)-val(i)*val(j)*six
+            potential(i)=potential(i)-dv(i)*val(j)*six
+            potential(j)=potential(j)-dv(j)*val(i)*six
+         end if
+         if (r>25.0_wp) cycle
+         pair(i,j)=sqrt(abs(neutral(i)*neutral(j)*six))
+         do k=1,j-1
+            if (pair(i,k)==0.0_wp.or.pair(j,k)==0.0_wp) cycle
+            a=r2(i,j); b=r2(i,k); c=r2(j,k)
+            ang=1.0_wp+0.375_wp*(a+b-c)*(a+c-b)*(b+c-a)/(a*b*c)
+            e(2)=e(2)+1.826410691_wp*pair(i,j)*pair(i,k)*pair(j,k)*ang
+         end do
+      end do
+   end do
+end subroutine
+end module xtb_gxtb_revd4

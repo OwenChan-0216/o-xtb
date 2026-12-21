@@ -1,4 +1,4 @@
-# g-xTB 2.0.1 data, basis, integrals and geometry (P1–P3)
+# g-xTB 2.0.1 through fixed-density energies (P1–P4)
 
 This is **not** a runnable calculator or a new CLI option. `xtb_gxtb_parameters`
 provides `get_gxtb_element(env, z, element)` for H–Lr. Check `env` before using
@@ -9,6 +9,39 @@ occupations as supplied; do not infer them from the GFN2 core count. `nao`
 counts spherical functions. The two weight vectors are ordered `(linear,
 quadratic, sqrt-CN, q*CN)`; do not multiply the quadratic entry by the H0
 linear scale. Primitive coefficients are **not** normalized contractions.
+
+## Fixed-density evaluation
+
+Use `xtb_gxtb_fixed` as the entry point. The term kernels underneath it
+assume matching, already validated geometry, basis and density arrays.
+`prepare_fixed(env,z,xyz,charge,state,nao,core)` takes coordinates in bohr
+and total charge in e. It builds the geometry-dependent basis, AO moments,
+H0, anisotropy and ACP. The returned `core` is the constant atomic increment
+in Eh. Rebuild the snapshot whenever the geometry or molecular charge changes.
+
+`evaluate_fixed(env,state,p,m,e,f)` takes real symmetric AO matrices
+`p = P_alpha + P_beta` and `m = P_alpha - P_beta`. Set `m` to zero for a
+restricted density. These may be trial matrices: the kernel does not enforce
+idempotency or an electron count. Check `env` after each call. The outputs
+are 14 separate energies and 16 symmetric AO derivative matrices, in Eh:
+
+| Slots | Energy | Density differentiated |
+|---|---|---|
+| 1–4 | Isotropic electrostatics, orders 1–4 | p |
+| 5–6 | Self-consistent repulsion, AES | p |
+| 7 | Spin polarization | m only |
+| 8–10 | H0, dipole anisotropy, ACP | p |
+| 11–12 | revD4 pair and neutral ATM | p (ATM derivative zero) |
+| 13–14 | Exchange including onsite, bond order | p |
+| 15–16 | No extra energy | m derivatives of 13–14 |
+
+The electronic alpha/beta matrices are `Fp ± Fm`, where `Fp` sums slots
+1–6 and 8–14 of `f`, and `Fm` sums 7, 15 and 16. Count `core` once outside
+`sum(e)`. The charge derivatives here are taken through Mulliken populations,
+not through the geometry-only EEQ-BC charges. No entropy, occupations or SCF
+convergence are implied. In particular the term-resolved matrices require
+16 dense AO blocks and the present evaluator recomputes the neutral ATM
+term each call. This validation interface is not a production SCF loop.
 
 ## Geometry and charge response
 
