@@ -16,7 +16,7 @@ The examples were produced with the installed release:
 OxTB version 0.1.0   (xTB engine 6.7.1)   Compiled on 2026/10/16 from 8a0ad67
 ```
 
-The current release is **0.5.5** with xTB **6.8.0**. The archived runs above use
+The current release is **0.5.6** with xTB **6.8.0**. The archived runs above use
 xTB 6.7.1. Re-run the examples for current numerical results, especially Hessians
 and frequencies. The comparison below applies only through 0.4.0.
 
