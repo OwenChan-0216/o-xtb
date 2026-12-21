@@ -1,5 +1,27 @@
 # g-xTB 2.0.1 molecular references
 
+## P5 cold SCF
+
+`scf.dat` contains 15 stable energy checks against the official g-xTB
+2.0.1 program used for `reference.json` (same executable, no restart,
+`--grad --acc A --chrg Q --uhf U --etemp T`, one thread). Each header
+contains name, atom count, charge, unpaired count, accuracy, temperature
+(K), reported total energy (Eh) and number of trace rows. Next come Z and
+Cartesian coordinates in Å. For water and OH, the following rows give
+energy and RMS Fock residual at each iteration, copied from the official
+SCF table. P1 cases are labeled `p1_`. The additional cases are TmH3 at
+default accuracy and H2 at four distance/temperature combinations.
+
+`o-xtb/gxtb-scf` also requires nonconvergence for TmH3 at accuracy 0.01,
+checks one-iteration failure, singular DIIS, fractional reference counts,
+and replays the final density in the P4 evaluator. H2 at precisely 7 Å,
+300 K is **not** a single-valued cold-start energy oracle. Bisection in
+the symmetric orbital population with the P4 Fock yields three fixed
+points (Eh): −0.853058147033395 (negative off-diagonal density in the
+local Fortran run), −0.846106831675563 (axtb 296b286), −0.853258908842071
+(official program). The test verifies all three equations and energies;
+it neither forces nor silently substitutes an SCF branch.
+
 ## P4 fixed-density oracle
 
 `fixed.rs` is a maintenance-only example for axtb 296b286. The default

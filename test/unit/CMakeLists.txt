@@ -42,6 +42,7 @@ set(
   "gxtb-matrices"
   "gxtb-geometry"
   "gxtb-fixed"
+  "gxtb-scf"
   "hessian"
   "iff"
   "landscape-api"
@@ -3870,6 +3871,7 @@ configure_file("../inputs/gxtb/moments.dat" "gxtb-moments.dat" COPYONLY)
 configure_file("../inputs/gxtb/geometry.dat" "gxtb-geometry.dat" COPYONLY)
 configure_file("../inputs/gxtb/fixed.dat" "gxtb-fixed.dat" COPYONLY)
 configure_file("../inputs/gxtb/fixed-all.dat" "gxtb-fixed-all.dat" COPYONLY)
+configure_file("../inputs/gxtb/scf.dat" "gxtb-scf.dat" COPYONLY)
 
 # Compare the compiled arrays, not a hash of generated source formatting.
 add_executable(gxtb-table-dump gxtb_table_dump.f90)

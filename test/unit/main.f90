@@ -41,6 +41,7 @@ program tester
    use test_gxtb_matrices, only : collect_gxtb_matrices
    use test_gxtb_geometry, only : collect_gxtb_geometry
    use test_gxtb_fixed, only : collect_gxtb_fixed
+   use test_gxtb_scf, only : collect_gxtb_scf
    use test_hessian, only : collect_hessian
    use test_iff, only : collect_iff
    use test_landscape_api, only : collect_landscape_api
@@ -106,6 +107,7 @@ program tester
       new_testsuite("gxtb-matrices", collect_gxtb_matrices), &
       new_testsuite("gxtb-geometry", collect_gxtb_geometry), &
       new_testsuite("gxtb-fixed", collect_gxtb_fixed), &
+      new_testsuite("gxtb-scf", collect_gxtb_scf), &
       new_testsuite("hessian", collect_hessian), &
       new_testsuite("iff", collect_iff), &
       new_testsuite("landscape-api", collect_landscape_api), &
