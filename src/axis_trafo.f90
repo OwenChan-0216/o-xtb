@@ -1,6 +1,7 @@
 ! This file is part of xtb.
 !
 ! Copyright (C) 2017-2020 Stefan Grimme
+! Modified by the o-xtb landscape task suite, 2026.
 !
 ! xtb is free software: you can redistribute it and/or modify it under
 ! the terms of the GNU Lesser General Public License as published by
@@ -52,7 +53,13 @@ contains
       inertia(2, 1) = inertia(1, 2)
       inertia(3, 2) = inertia(2, 3)
       inertia(3, 1) = inertia(1, 3)
-      call eigval3x3(inertia, moments)
+      ! A diagonal tensor already supplies its moments. For spherical tops
+      ! the traceless part vanishes and eigval3x3 would divide by zero.
+      if (inertia(1,2)==0.0_wp.and.inertia(1,3)==0.0_wp.and.inertia(2,3)==0.0_wp) then
+         moments = [inertia(1,1), inertia(2,2), inertia(3,3)]
+      else
+         call eigval3x3(inertia, moments)
+      end if
       linear = any(moments < linthr_bohr2)
    end function is_linear
 
