@@ -1,5 +1,31 @@
 # g-xTB 2.0.1 molecular references
 
+## P4 fixed-density oracle
+
+`fixed.rs` is a maintenance-only example for axtb 296b286. The default
+output `fixed.dat` covers three non-collinear cases: water, H/O/Ce and
+C/F/Fe. `fixed-all.dat` covers each element paired with H, then Ce/Fe and
+Ne/F. Both files are mandatory for `o-xtb/gxtb-fixed`; no Rust executable
+is needed by CTest. The densities are synthetic trial matrices, not SCF
+solutions. Neither an energy nor a gradient here is an official total.
+
+Each case starts with atom count, charge, AO count and open-spin flag,
+followed by Z and xyz (bohr) per atom, then 14 energies (Eh) in the order
+specified in `src/gxtb/README.md`. Lower-triangle records are ordered by
+row then column and contain total and spin densities plus 16 Fock entries.
+The end marker is four zeros. The oracle differentiates reference **energies**
+with a five-point stencil on each diagonal and symmetric off-diagonal AO
+pair. For bond order it subtracts exchange without the `K/2` kernel from
+full exchange. CTest also perturbs the Fortran alpha and beta densities
+separately at two step sizes and checks each trace, not just their sum.
+
+To regenerate, use the temporary checkout recipe in P2 below, replacing
+`moments` by `fixed` and adding `--release` to `cargo run`. Repeat with
+`--example fixed -- --all-z` and redirect that output to `fixed-all.dat`.
+Use the same locked dependencies and floating-point environment for byte
+comparison. The numerical tests allow 1e-9 Eh per energy and 1e-8 Eh per
+matrix entry and directional derivative.
+
 ## P3 geometry and charge response
 
 `geometry.dat` comes from `geometry.rs` at the same axtb revision as P2.

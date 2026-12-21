@@ -41,6 +41,7 @@ set(
   "gxtb-integrals"
   "gxtb-matrices"
   "gxtb-geometry"
+  "gxtb-fixed"
   "hessian"
   "iff"
   "landscape-api"
@@ -3867,6 +3868,8 @@ find_package(Python3 COMPONENTS Interpreter REQUIRED)
 # Independent axtb reference; CTest runs in the test/unit binary directory.
 configure_file("../inputs/gxtb/moments.dat" "gxtb-moments.dat" COPYONLY)
 configure_file("../inputs/gxtb/geometry.dat" "gxtb-geometry.dat" COPYONLY)
+configure_file("../inputs/gxtb/fixed.dat" "gxtb-fixed.dat" COPYONLY)
+configure_file("../inputs/gxtb/fixed-all.dat" "gxtb-fixed-all.dat" COPYONLY)
 
 # Compare the compiled arrays, not a hash of generated source formatting.
 add_executable(gxtb-table-dump gxtb_table_dump.f90)
