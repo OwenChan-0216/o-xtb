@@ -1,6 +1,16 @@
-# g-xTB 2.0.1 through analytic molecular gradients (P1–P6)
+# g-xTB 2.0.1 molecular calculator (P1–P7)
 
-This is **not** a runnable calculator or a new CLI option. `xtb_gxtb_parameters`
+`oxtb water.xyz --gxtb --grad --ljson` selects the native molecular
+calculator. `--sp` is the default. `newGxTBCalculator` constructs an
+independent `TCalculator` before any GFN wavefunction or restart setup.
+Both tasks evaluate the Cartesian derivative; only `--grad` writes the
+Turbomole and ORCA files. `$fix` projects the reported gradient before
+its norm is computed. No orbital gap, strain or restart data are exposed.
+Only molecular single points and gradients are currently wired to the CLI;
+PES tasks, solvation, generic properties and explicit restart requests are
+rejected. See `oxtb --help --gxtb` for the supported controls.
+
+`xtb_gxtb_parameters`
 provides `get_gxtb_element(env, z, element)` for H–Lr. Check `env` before using
 the result. The element owns its fixed-size shell records; there is no mutable
 module state, file lookup, compiler-generated data at configure time or runtime

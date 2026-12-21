@@ -139,7 +139,7 @@ subroutine help(iunit, topic, status, values_only)
    end type help_option
 
    !> Number of categories and of options of the page
-   integer, parameter :: n_cat = 17, n_opt = 231
+   integer, parameter :: n_cat = 17, n_opt = 232
    !> Legal values of every option with a constrained value set.  One named
    !> array per set, referenced by the `values=` argument of `add`, so a set
    !> lives in exactly one place: `--help <topic>` prints it as a uniform
@@ -1062,6 +1062,15 @@ subroutine help(iunit, topic, status, values_only)
       "    calculate CEH (Charge-Extended Hückel model) charges and write them to the ceh.charges file", &
       "    optionally, calculate numerical gradients and write them to the ceh.charges.numgrad file", &
       "    with an adjustable step size for the numerical gradients."])
+   call add("--gxtb", "hamiltonian", &
+      "native g-xTB 2.0.1, cold molecular SP and analytic gradients", &
+      [character(len=160) :: &
+      "    use g-xTB 2.0.1 instead of GFN for --sp (default) or --grad.", &
+      "    Isolated molecules only; default --etemp 0 K, --acc 1 and automatic", &
+      "    spin parity. Use --uhf for the number of unpaired electrons.", &
+      "    Cold start only; no xtbrestart, solvation, properties or optimization.", &
+      "    Use --ljson for results. Only $fix atoms: and $scc maxiterations=", &
+      "    are supported in a separate --input file; .xtbrc is not applied."])
    call add("--gfn INT", "hamiltonian", &
       "GFN level: 0, 1, 2 or ff", &
       [character(len=160) :: &

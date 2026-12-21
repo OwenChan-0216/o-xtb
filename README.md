@@ -214,6 +214,17 @@ H   0.75860200000000   0.00000000000000  -0.50428400000000
 H  -0.75860200000000   0.00000000000000  -0.50428400000000
 ```
 
+For a native g-xTB 2.0.1 molecular single point or analytic gradient:
+
+```sh
+oxtb water.xyz --gxtb --sp
+oxtb water.xyz --gxtb --grad --ljson
+```
+
+This method uses a cold SCF at 0 K by default. It currently supports only
+isolated-molecule single points and gradients, not optimization, solvation
+or restart. See `oxtb --help --gxtb` for controls.
+
 A single point (`--sp`, GFN2-xTB):
 
 ```bash

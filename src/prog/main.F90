@@ -123,11 +123,19 @@ module xtb_prog_main
    use xtb_landscape_hessian, only: landscape_hessian_source_known
    use xtb_landscape_results, only: landscape_result
    use xtb_landscape_json, only: landscape_json_write_run
+   use xtb_gxtb_calculator, only: TGxTBCalculator, newGxTBCalculator
 
    implicit none
    private
 
    public :: xtbMain
+
+   !> Record requests independently of the order of the Hamiltonian flags.
+   type :: gx_request
+      logical :: enabled=.false., spin=.false., thermal=.false., invalid=.false.
+      logical :: charge=.false., accuracy=.false., input=.false.
+      character(len=:), allocatable :: unsupported
+   end type
 
 #ifdef _WIN32
    !> Switches the attached console to UTF-8 output, see
@@ -283,6 +291,7 @@ contains
       !> the project hard constraint "no module-level mutable variables"
       !> forbids.
       logical :: acc_was_set
+      type(gx_request) :: gx
 
 !  OMP stuff
       integer :: TID, OMP_GET_NUM_THREADS, OMP_GET_THREAD_NUM
@@ -307,7 +316,12 @@ contains
       ! read the command line arguments
       call parseArguments(env, argParser, xcontrol, fnv, lgrad, &
          & restart, gsolvstate, strict, copycontrol, coffee, printTopo, oniom, dipro, tblite, lset, &
-         & lsset, lvset, ltset, lircset, landscape_native_engine, acc_was_set)
+         & lsset, lvset, ltset, lircset, landscape_native_engine, acc_was_set, gx)
+      if (gx%enabled) then
+         if (allocated(gx%unsupported)) call env%error('--gxtb is incompatible with '//gx%unsupported, source)
+         if (gx%invalid) call env%error('Invalid or repeated option for --gxtb', source)
+         call env%checkpoint('Invalid --gxtb command line')
+      end if
 
       ! ONIOM evaluates its GFN-xTB methods with tblite, independent of the flag order
       if (allocated(oniom%second_arg) .and. set%tblite) then
@@ -430,6 +444,10 @@ contains
 
       ! ------------------------------------------------------------------------
       ! read the detailed input file
+      if (gx%enabled) then
+         call gx_check_input(env, xcontrol, xcontrol==fname)
+         call env%checkpoint('Unsupported --gxtb input')
+      end if
       call rdcontrol(xcontrol, env, copy_file=copycontrol)
 
       call env%checkpoint("Reading '"//xcontrol//"' failed")
@@ -477,6 +495,7 @@ contains
          if (err /= 0) then
             call env%error('.UHF is empty!', source)
          else
+            gx%spin=.true.
             call set_spin(env, cdum)
             call close_file(ich)
          end if
@@ -515,7 +534,7 @@ contains
       ! ------------------------------------------------------------------------
       ! read the xtbrc if you can find it (use rdpath directly instead of xfind)
       call rdpath(env%xtbpath, p_fname_rc, xrc, exist)
-      if (exist) then
+      if (exist .and. .not.gx%enabled) then
          ! The fallback rc file is not the file the caller selected, so its
          ! `$opt` block must not mark the parameter state as a user request:
          ! the repository ships an `.xtbrc` containing `$opt`, and every suite
@@ -542,7 +561,11 @@ contains
       ! make sure you cannot blame us for destroying your computer
       call disclaimer(env%unit)
       ! how to cite this program
-      call citation(env%unit)
+      if (gx%enabled) then
+         write(env%unit,'(a)') '   g-xTB 2.0.1: Froitzheim et al., doi:10.26434/chemrxiv-2025-bjxvt'
+      else
+         call citation(env%unit)
+      end if
       ! print current time
       call prdate('S')
 
@@ -598,7 +621,49 @@ contains
       ! ------------------------------------------------------------------------
       ! CONSTRAINTS & SCANS
       ! now we are at a point that we can check for requested constraints
+      if (gx%enabled) env%strict=.true.
       call read_userdata(xcontrol, env, mol)
+
+      ! Dispatch before the native converter, calculator and restart setup.
+      if (gx%enabled) then
+         block
+            logical :: ok
+            if (mol%info%two_dimensional.or.mol%npbc/=0) call env%error('--gxtb requires a 3D nonperiodic molecule',source)
+            if (set%nalphabeta<0.or.set%oniom_settings%fixed_spin) call env%error('Invalid --gxtb spin',source)
+            if (set%oniom_settings%fixed_chrgs) call env%error('Invalid --gxtb charge',source)
+            if (.not.gx%thermal) set%etemp=0.0_wp
+            mol%chrg=real(set%ichrg,wp)
+            mol%uhf=merge(set%nalphabeta,-1,gx%spin)
+            call env%checkpoint('Invalid --gxtb molecular input')
+            call newGxTBCalculator(calc,set%acc,set%etemp,set%maxscciter)
+            call calc%writeInfo(env%unit,mol)
+            allocate(g(3,mol%n))
+            call start_timing(2)
+            call calc%singlepoint(env,mol,chk,2,.false.,etot,g,sigma,egap,res)
+            call stop_timing(2)
+            call env%checkpoint('g-xTB single point failed')
+            if (lgrad) then
+               call writeResultsTurbomole(mol,energy=etot,gradient=g,sigma=sigma,iter_number=0)
+               cdum='xtb-orca.engrad'
+               if (allocated(basename)) cdum=basename//'.engrad'
+               call open_file(ich,cdum,'w')
+               call writeResultsOrca(ich,mol,etot,g)
+               call close_file(ich)
+            end if
+            select type (calc)
+            type is (TGxTBCalculator)
+               mol%uhf=calc%spin
+               if (lset%ljson) then
+                  call landscape_json_write_run(env,mol,etot,res%gnorm,res%converged, &
+                     & landscape_runtyp_task_name(set%runtyp),fname,ok,'g-xTB 2.0.1',calc%iterations,set%etemp,set%acc)
+                  if (.not.ok) call env%error('Failed to write g-xTB JSON',source)
+               end if
+            end select
+            call env%checkpoint('g-xTB result output failed')
+            call finalize_xtb(env,landscape_native_engine)
+            return
+         end block
+      end if
 
       ! ------------------------------------------------------------------------
       ! the xcontrol blocks the landscape suite does not execute
@@ -1809,10 +1874,111 @@ contains
 
    end subroutine xtbMain
 
-!> Parse command line arguments and forward them to settings
+   ! Fail closed for properties or engines that require a native wavefunction.
+   subroutine gx_note_flag(gx,name)
+      type(gx_request), intent(inout) :: gx
+      character(len=*), intent(in) :: name
+      select case(name)
+      case ('--gxtb','--sp','--scc','--grad','--ljson','--norestart','--strict','--namespace', &
+         & '-P','--parallel','--blas-threads')
+         return
+      case ('-I','--input')
+         if (gx%input) gx%invalid=.true.
+         gx%input=.true.
+      case ('-c','--chrg','--charge')
+         if (gx%charge) gx%invalid=.true.
+         gx%charge=.true.
+      case ('-a','--acc')
+         if (gx%accuracy) gx%invalid=.true.
+         gx%accuracy=.true.
+      case ('--etemp')
+         if (gx%thermal) gx%invalid=.true.
+         gx%thermal=.true.
+      case ('-u','--uhf')
+         if (gx%spin) gx%invalid=.true.
+         gx%spin=.true.
+      case default
+         if (.not.allocated(gx%unsupported)) gx%unsupported=name
+      end select
+   end subroutine
+
+   ! Only the supported subset is delegated to the native xcontrol readers.
+   subroutine gx_check_input(env,path,geometry)
+      type(TEnvironment), intent(inout) :: env
+      character(len=*), intent(in) :: path
+      logical, intent(in) :: geometry
+      integer :: unit,ios,limit,k
+      character(len=:), allocatable :: line,section
+      open(newunit=unit,file=path,status='old',action='read',iostat=ios)
+      if (ios/=0) then
+         call env%error('Cannot read --gxtb input '//path)
+         return
+      end if
+      section=''
+      do
+         call getline(unit,line,iostat=ios)
+         if (ios/=0) exit
+         line=trim(adjustl(landscape_lowercase(line)))
+         if (len(line)==0) cycle
+         if (line(1:1)=='#'.or.line(1:1)=='!') cycle
+         if (line(1:1)=='$') then
+            section=line
+            if (section=='$end'.or.section=='$fix'.or.section=='$scc') cycle
+            if (geometry.and.index(section,'$coord')==1) cycle
+         else if (section=='$scc') then
+            k=index(line,'=')
+            if (k>1) then
+               if (trim(line(:k-1))=='maxiterations') then
+                  limit=0
+                  read(line(k+1:),*,iostat=ios) limit
+                  if (ios==0) then
+                     if (limit>0) cycle
+                  end if
+               end if
+            end if
+         else if (section=='$fix') then
+            if (index(line,'atoms:')==1) cycle
+         else if (geometry) then
+            cycle
+         end if
+         call env%error('--gxtb does not support this input: '//line)
+         exit
+      end do
+      close(unit)
+   end subroutine
+
+   ! List-directed input accepts null values, slashes and trailing data.
+   ! Inspect a copy before any of those values can reach a native setter.
+   subroutine gx_check_numbers(env,args)
+      type(TEnvironment), intent(inout) :: env
+      type(TArgParser), intent(in) :: args
+      type(TArgParser) :: cursor
+      character(len=:), allocatable :: name,token,bad
+      logical :: requested
+      requested=.false.
+      cursor=args
+      do
+         call cursor%nextFlag(name)
+         if (.not.allocated(name)) exit
+         if (len(name)>2) then
+            if (name(1:2)/='--') name='-'//name
+         end if
+         select case(name)
+         case ('--gxtb')
+            requested=.true.
+         case ('-c','--chrg','--charge','-u','--uhf','-a','--acc','--etemp')
+            call cursor%nextArg(token)
+            if (.not.allocated(token)) cycle
+            if (verify(token,'0123456789+-.dDeE')/=0.or.scan(token,'0123456789')==0) bad=name
+         end select
+      end do
+      if (requested.and.allocated(bad)) call env%error('Invalid numeric argument to '//bad//' for --gxtb')
+   end subroutine
+
+   !> Parse command line arguments and forward them to settings
    subroutine parseArguments(env, args, inputFile, paramFile, lgrad, &
          & restart, gsolvstate, strict, copycontrol, coffee, printTopo, oniom, dipro, tblite, lset, &
-         & lsset, lvset, ltset, lircset, landscape_native_engine, acc_was_set)
+         & lsset, lvset, ltset, lircset, landscape_native_engine, acc_was_set, gx)
 
       use xtb_mctc_global, only: persistentEnv
 
@@ -1892,6 +2058,7 @@ contains
       !> state; reset at the top of the flag loop, so a second run in the same
       !> process (C API) starts clean.
       logical, intent(out) :: acc_was_set
+      type(gx_request), intent(out) :: gx
 
 !$    integer :: omp_get_num_procs
       integer :: nFlags
@@ -2069,6 +2236,8 @@ contains
       landscape_parallel_team = 0
       nproc = 0
 
+      call gx_check_numbers(env,args)
+      call env%checkpoint('Invalid command line number')
       nFlags = args%countFlags()
       call args%nextFlag(flag)
       do while (allocated(flag))
@@ -2077,7 +2246,11 @@ contains
                & "please use '-"//flag//"' next time", source)
             flag = '-'//flag
          end if
+         call gx_note_flag(gx,flag)
          select case (flag)
+         case ('--gxtb')
+            if (gx%enabled) call env%error('Repeated --gxtb',source)
+            gx%enabled=.true.
          case default
             ! Reported after the loop: `--strict` may stand after this flag,
             ! so whether an unknown option is a warning or an error cannot be
@@ -2240,12 +2413,15 @@ contains
                      ! run silently became NaN.  Reported in the parser tail
                      ! (below) and not applied, so the default of the level or
                      ! of `set%acc` stays in force.
+                     gx%invalid=.true.
                      landscape_acc_value = sec
                   else if (ddum < 1.e-4_wp) then
+                     gx%invalid=.true.
                      call env%warning("We cannot provide this level of accuracy, "//&
                         & "resetted accuracy to 0.0001", source)
                      set%acc = 1.e-4_wp
                   else if (ddum > 1.e+3_wp) then
+                     gx%invalid=.true.
                      call env%warning("We cannot provide this level of accuracy, "//&
                         & "resetted accuracy to 1000", source)
                      set%acc = 1.e+3_wp
@@ -2261,6 +2437,7 @@ contains
                      set%acc_set = .true.
                   end if
                end if
+               if (.not.acc_was_set) gx%invalid=.true.
                tblite%accuracy = set%acc
             else
                call env%error("Accuracy is not provided", source)
@@ -2469,6 +2646,7 @@ contains
                call set_scc(env, 'temp', sec)
                !set etemp for tblite
                ldum = getValue(env, sec, tblite%etemp)
+               if (.not.ldum) gx%invalid=.true.
             else
                call env%error("Temperature in --etemp option is missing", source)
             end if

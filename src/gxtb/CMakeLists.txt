@@ -17,5 +17,6 @@ list(APPEND srcs
   "${dir}/fixed.f90"
   "${dir}/scf.f90"
   "${dir}/gradient.f90"
+  "${dir}/calculator.f90"
 )
 set(srcs ${srcs} PARENT_SCOPE)

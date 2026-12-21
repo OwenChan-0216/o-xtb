@@ -177,6 +177,7 @@ _oxtb()
         '--lvib-imag-cutoff[imaginary frequency cutoff (cm^-1)]:argument:'
         '--lvib-freq-scal[frequency scaling factor of the thermochemistry]:argument:'
         '--ceh[CEH charges and numerical gradients]::argument:'
+        '--gxtb[native g-xTB 2.0.1, cold molecular SP and analytic gradients]'
         '--gfn[GFN level\: 0, 1, 2 or ff]:values:(0 1 2 ff)'
         '--gfn0[GFN0-xTB Hamiltonian (a discouraged spelling)]'
         '--gfn1[GFN1-xTB Hamiltonian (a discouraged spelling)]'

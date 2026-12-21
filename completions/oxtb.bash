@@ -174,6 +174,7 @@ _oxtb_spellings='
   --lvib-imag-cutoff
   --lvib-freq-scal
   --ceh
+  --gxtb
   --gfn
   --gfn0
   --gfn1

@@ -7,6 +7,7 @@ historical `landscape_` prefix is kept for the native tasks too.
 
 ```bash
 oxtb water.xyz --gfn 2 --sp --ljson          # writes landscape_sp.json
+oxtb water.xyz --gxtb --grad --ljson         # writes landscape_grad.json
 oxtb water.xyz --gfn 2 --lopt --ljson        # writes landscape_opt.json
 ```
 
@@ -95,6 +96,13 @@ input_file
 | `charge` | the total charge |
 | `spin` | the number of unpaired electrons |
 | `input_file` | the input file name |
+
+For `--gxtb`, `provenance.method` is `g-xTB 2.0.1`, and `spin` is the
+actual number of unpaired electrons even when inferred from parity.
+`counters.scf_iterations` counts cold SCF iterations; `values.etemp` (K)
+and `values.accuracy` record the effective settings. `values.gnorm` is the
+norm in Eh/bohr after projecting fixed atoms. Use `--ljson`, not `--json`,
+for this calculator.
 
 ## Frozen properties
 

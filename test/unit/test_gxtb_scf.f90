@@ -8,6 +8,11 @@ module test_gxtb_scf
    use xtb_type_environment, only : TEnvironment,init
    use xtb_gxtb_scf, only : scf_options,scf_result,run_gxtb_scf,diis_weights
    use xtb_gxtb_fixed, only : fixed_geometry,prepare_fixed,evaluate_fixed
+   use xtb_gxtb_calculator, only : newGxTBCalculator
+   use xtb_type_calculator, only : TCalculator
+   use xtb_type_data, only : scc_results
+   use xtb_type_molecule, only : TMolecule,init
+   use xtb_type_restart, only : TRestart
    implicit none
    private
    public :: collect_gxtb_scf
@@ -17,7 +22,36 @@ subroutine collect_gxtb_scf(testsuite)
    type(unittest_type), allocatable, intent(out) :: testsuite(:)
    testsuite=[new_unittest('official-scf',official),new_unittest('diis-singular',singular), &
       & new_unittest('invalid-scf',invalid),new_unittest('last-mixed-density',replay), &
-      & new_unittest('stretched-h2-branches',branches)]
+      & new_unittest('stretched-h2-branches',branches),new_unittest('calculator-aba',calculator_aba)]
+end subroutine
+
+subroutine calculator_aba(error)
+   type(error_type), allocatable, intent(out) :: error
+   type(TEnvironment) :: env
+   type(TMolecule) :: mol
+   type(TRestart) :: chk
+   class(TCalculator), allocatable :: calc
+   type(scc_results) :: res
+   real(wp) :: xyz(3,2),e(3),g(3,2,3),sigma(3,3),gap
+   integer :: i
+   logical :: failed
+   call init(env)
+   xyz=0.0_wp
+   xyz(1,2)=1.4_wp
+   call init(mol,[character(len=1) :: 'H','H'],xyz)
+   call newGxTBCalculator(calc,0.01_wp,0.0_wp,250)
+   do i=1,3
+      mol%xyz(1,2)=merge(1.8_wp,1.4_wp,i==2)
+      call calc%singlepoint(env,mol,chk,0,.false.,e(i),g(:,:,i),sigma,gap,res)
+      call env%check(failed)
+      call check(error,.not.failed.and.res%converged,'cold calculator failed')
+      if (allocated(error)) return
+   end do
+   call check(error,e(1)==e(3).and.all(g(:,:,1)==g(:,:,3)).and.abs(e(2)-e(1))>1.e-4_wp,'A-B-A contamination')
+   if (allocated(error)) return
+   call calc%singlepoint(env,mol,chk,0,.true.,e(1),g(:,:,1),sigma,gap,res)
+   call env%check(failed)
+   call check(error,failed.and..not.res%converged,'restart was accepted')
 end subroutine
 
 subroutine official(error)

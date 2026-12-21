@@ -637,7 +637,10 @@ end subroutine landscape_json_write
 !> carries only `gnorm` (hartree/bohr), so the task specific block stays
 !> ignorable by a parser that does not know the native path.
 subroutine landscape_json_write_run(env, mol, energy, gnorm, converged, task, &
-      & input_file, ok)
+      & input_file, ok, method, iterations, temperature, accuracy)
+   character(len=*), optional, intent(in) :: method
+   integer, optional, intent(in) :: iterations
+   real(wp), optional, intent(in) :: temperature, accuracy
    !> Computational environment
    type(TEnvironment), intent(inout) :: env
    !> Final molecule of the run
@@ -665,6 +668,10 @@ subroutine landscape_json_write_run(env, mol, energy, gnorm, converged, task, &
    end if
    doc%converged = converged
    call landscape_json_add_core(doc, mol, energy, input_file)
+   if (present(method)) doc%provenance%method = method
+   if (present(iterations)) call landscape_json_add_counter(doc, 'scf_iterations', iterations)
+   if (present(temperature)) call landscape_json_add_value(doc, 'etemp', temperature)
+   if (present(accuracy)) call landscape_json_add_value(doc, 'accuracy', accuracy)
    call landscape_json_add_value(doc, 'gnorm', gnorm)
    call landscape_json_write(env, doc, ok)
 
