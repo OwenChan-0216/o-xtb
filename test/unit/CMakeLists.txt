@@ -3874,6 +3874,11 @@ configure_file("../inputs/gxtb/fixed-all.dat" "gxtb-fixed-all.dat" COPYONLY)
 configure_file("../inputs/gxtb/scf.dat" "gxtb-scf.dat" COPYONLY)
 
 # Compare the compiled arrays, not a hash of generated source formatting.
+add_executable(gxtb-gradient-probe gxtb_gradient_probe.f90)
+target_link_libraries(gxtb-gradient-probe PRIVATE "lib-${PROJECT_NAME}-static")
+add_test(NAME "o-xtb/gxtb-gradient" COMMAND "${Python3_EXECUTABLE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/gxtb_gradient_check.py" "$<TARGET_FILE:gxtb-gradient-probe>")
+set_tests_properties("o-xtb/gxtb-gradient" PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1")
 add_executable(gxtb-table-dump gxtb_table_dump.f90)
 target_link_libraries(gxtb-table-dump PRIVATE "lib-${PROJECT_NAME}-static")
 add_test(NAME "${PROJECT_NAME}/gxtb-tables"
