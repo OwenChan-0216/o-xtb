@@ -1,4 +1,4 @@
-# g-xTB 2.0.1 data, basis and integrals (P1–P2)
+# g-xTB 2.0.1 data, basis, integrals and geometry (P1–P3)
 
 This is **not** a runnable calculator or a new CLI option. `xtb_gxtb_parameters`
 provides `get_gxtb_element(env, z, element)` for H–Lr. Check `env` before using
@@ -9,6 +9,27 @@ occupations as supplied; do not infer them from the GFN2 core count. `nao`
 counts spherical functions. The two weight vectors are ordered `(linear,
 quadratic, sqrt-CN, q*CN)`; do not multiply the quadratic entry by the H0
 linear scale. Primitive coefficients are **not** normalized contractions.
+
+## Geometry and charge response
+
+`prepare_gxtb_geometry(env,z,xyz,charge,g)` takes atomic numbers, a `(3,n)`
+array in bohr and total charge in e. Check `env` before using the result.
+Pass `g%q` and `g%basis_cn` to `build_gxtb_basis`. `g%cn` is the main model
+CN; `g%bc_cn` and `g%qloc` enter EEQ-BC only. All three counts have an
+inclusive 25 bohr cutoff. The bond capacitance and Coulomb coupling do not.
+`g%core` is the constant sum of atomic increments in Eh, not a total energy.
+`g%scale(:,1:4)` holds the repulsion exponent and the IPEA, Hubbard and AES
+dipole multipliers; `g%dscale` differentiates them with respect to `g%cn`.
+
+`geometry_gradient(env,g,wq,wc,wb,grad)` evaluates the reverse derivative of
+`dot(wq,q)+dot(wc,cn)+dot(wb,basis_cn)` using the stored LU factors, with
+weights held fixed. It replaces `grad` (Eh/bohr). Add the scale contributions
+to `wc` before the call. Use the original prepared state without modifying
+its arrays; rebuild it for each geometry. A failed or ill-conditioned solve
+(1-norm condition number above 1e12) is an error, never a fallback charge.
+The condition check currently solves for all columns of the inverse; this
+costs another dense matrix and cubic work during preparation. Neither the
+inverse nor a full Cartesian charge Jacobian is retained.
 
 ## Basis and moment interfaces
 
