@@ -1,4 +1,4 @@
-# g-xTB 2.0.1 through molecular SCF (P1–P5)
+# g-xTB 2.0.1 through analytic molecular gradients (P1–P6)
 
 This is **not** a runnable calculator or a new CLI option. `xtb_gxtb_parameters`
 provides `get_gxtb_element(env, z, element)` for H–Lr. Check `env` before using
@@ -9,6 +9,27 @@ occupations as supplied; do not infer them from the GFN2 core count. `nao`
 counts spherical functions. The two weight vectors are ordered `(linear,
 quadratic, sqrt-CN, q*CN)`; do not multiply the quadratic entry by the H0
 linear scale. Primitive coefficients are **not** normalized contractions.
+
+## Analytic gradient
+
+`xtb_gxtb_gradient::run_gxtb_gradient(env,z,xyz,charge,opts,res,grad)` runs
+one cold SCF using the inputs described below. On success `grad(3,n)` is
+the Cartesian energy derivative in Eh/bohr, **not** the force. Check `env`
+first: a failed calculation leaves the allocatable output unallocated.
+
+For the 2.0.1 program convention, potentials multiplying Mulliken moment
+derivatives use `res%input_density` from the final raw Fock build. Explicit
+terms use the final mixed-Fock density. The Pulay term uses the occupied,
+energy-weighted orbitals. Both basis responses feed the CN and EEQ-BC
+adjoint; revD4 has its own coordination derivative. No displaced SCFs are
+used in production. At loose convergence the program gradient can differ
+from the derivative of the fully converged energy.
+
+`o-xtb/gxtb-gradient` checks the ten official fixtures, rotation with atom
+reversal, net force and torque, and a failed SCF. A separate official water
+run (`--acc 100 --etemp 0`, otherwise the same settings) distinguishes the
+two densities. Independent five-point energy stencils use cold SCFs at
+accuracy 1e-5 and displacements of 0.002 and 0.001 bohr.
 
 ## Cold SCF
 

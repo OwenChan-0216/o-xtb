@@ -16,18 +16,27 @@ contains
 !> Evaluate exchange and bond order in Eh, given Mulliken shell charges from
 !> total density p. fp and fm are derivatives with respect to p and spin
 !> difference m, respectively, with term index last. Coordinates in bohr.
-subroutine exchange_terms(z,xyz,b,s,q,p,m,e,fp,fm)
+!> Optional vsh is dE/dq_shell, ds holds dE/dS at fixed charges and
+!> grad the exchange kernel derivatives in Eh/bohr.
+subroutine exchange_terms(z,xyz,b,s,q,p,m,e,fp,fm,vsh,ds,grad)
+   real(wp), optional, intent(out) :: vsh(:),ds(:,:),grad(:,:)
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),s(:,:),q(:),p(:,:),m(:,:)
    type(gxtb_basis), intent(in) :: b
    real(wp), intent(out) :: e(2)
    real(wp), allocatable, intent(out) :: fp(:,:,:),fm(:,:,:)
-   real(wp), allocatable :: gx(:,:),bo(:,:),lam(:,:),u(:),xi(:),dq(:)
+   real(wp), allocatable :: gx(:,:),bo(:,:),lam(:,:),u(:),xi(:),dq(:),dg(:,:),db(:,:)
+   real(wp) :: damp,den,num
    real(wp) :: eta,g,r,kap,rv,rc
    integer :: i,j,a,c,k,l,t,n
    n=b%nao
    allocate(gx(b%nsh,b%nsh),bo(b%nat,b%nat),lam(b%nsh,b%nsh),u(b%nsh),xi(b%nsh),dq(b%nsh))
    allocate(fp(n,n,2),fm(n,n,2))
+   allocate(dg(b%nsh,b%nsh),db(b%nat,b%nat))
+   dg=0.0_wp
+   db=0.0_wp
+   if (present(ds)) ds=0.0_wp
+   if (present(grad)) grad=0.0_wp
    lam=0.0_wp
    bo=0.0_wp
    do i=1,b%nsh
@@ -50,23 +59,36 @@ subroutine exchange_terms(z,xyz,b,s,q,p,m,e,fp,fm)
             rc=sqrt(fock_crad(z(a))*fock_crad(z(c)))
             bo(a,c)=0.25_wp*(fock_cscale(z(a))+fock_cscale(z(c)))*(1+erf((rc-r)/rv))
             bo(c,a)=bo(a,c)
+            if (present(grad)) then
+               db(a,c)=-0.5_wp*(fock_cscale(z(a))+fock_cscale(z(c)))*exp(-((rc-r)/rv)**2)/(sqrt(acos(-1.0_wp))*rv)
+               db(c,a)=db(a,c)
+            end if
          end if
          g=max(xi(i),xi(j))
          eta=(u(i)*u(j))**(g/2)*(2/(u(i)+u(j)))**(g-1)
          g=merge(1.3826597204_wp,sqrt(pg_fock_offdiag(l)*pg_fock_offdiag(t)),i==j)
          gx(i,j)=-0.125_wp*(0.15_wp+0.85_wp*erf(0.2_wp*r))/(r+exp(-kap*r)/(eta*g))
          gx(j,i)=gx(i,j)
+         if (present(grad).and.a/=c) then
+            damp=exp(-kap*r)/(eta*g)
+            den=r+damp
+            num=0.34_wp*exp(-(0.2_wp*r)**2)/sqrt(acos(-1.0_wp))
+            dg(i,j)=(-0.125_wp*num-gx(i,j)*(1-kap*damp))/den
+            dg(j,i)=dg(i,j)
+         end if
       end do
    end do
    ! Each channel is quadratic at fixed q: 2(E(Pa)+E(Pb)) = E(P)+E(M).
    e=0.0_wp
    dq=0.0_wp
-   call channel(b,s,p,q,gx,bo,lam,e,dq,fp)
+   call channel(b,s,p,q,gx,bo,lam,e,dq,fp,xyz,dg,db,ds,grad)
    if (any(m/=0.0_wp)) then
-      call channel(b,s,m,q,gx,bo,lam,e,dq,fm)
+      call channel(b,s,m,q,gx,bo,lam,e,dq,fm,xyz,dg,db,ds,grad)
    else
       fm=0.0_wp
    end if
+   if (present(vsh)) vsh=dq
+   if (present(ds)) ds=0.5_wp*(ds+transpose(ds))
    ! Both channels' charge derivatives feed only the total-density Fock.
    do i=1,n
       do j=1,n
@@ -75,7 +97,10 @@ subroutine exchange_terms(z,xyz,b,s,q,p,m,e,fp,fm)
    end do
 end subroutine
 
-subroutine channel(b,s,p,q,gx,bo,lam,e,dq,f)
+subroutine channel(b,s,p,q,gx,bo,lam,e,dq,f,xyz,dg,db,ds,grad)
+   real(wp), intent(in) :: xyz(:,:),dg(:,:),db(:,:)
+   real(wp), optional, intent(inout) :: ds(:,:),grad(:,:)
+   real(wp) :: v(3)
    type(gxtb_basis), intent(in) :: b
    real(wp), intent(in) :: s(:,:),p(:,:),q(:),gx(:,:),bo(:,:),lam(:,:)
    real(wp), intent(inout) :: e(2),dq(:)
@@ -103,6 +128,13 @@ subroutine channel(b,s,p,q,gx,bo,lam,e,dq,f)
          t2=p(i,j)*sps(i,j)
          t3=ps(i,j)**2
          t4=p(i,i)*sps(j,j)+ps(i,i)*ps(j,j)
+         if (present(grad).and.a/=c) then
+            v=xyz(:,a)-xyz(:,c)
+            dr=dg(h,k)*(t1+t2)+0.5_wp*db(a,c)*t1
+            v=dr*v/norm2(v)
+            grad(:,a)=grad(:,a)+v
+            grad(:,c)=grad(:,c)-v
+         end if
          kb=0.5_wp*bo(a,c)
          e(2)=e(2)+kb*t1
          f(i,j,2)=2*kb*ps(j,i)
@@ -126,6 +158,12 @@ subroutine channel(b,s,p,q,gx,bo,lam,e,dq,f)
       end do
    end do
    call mctc_gemm(s,dsps,dps,beta=1.0_wp)
+   if (present(ds)) then
+      ! Y=P S, Z=S Y. The adjoint of Y already includes S^T bar(Z).
+      call mctc_gemm(dsps,ps,ds,transb='T',beta=1.0_wp)
+      tmp=dps+f(:,:,2)
+      call mctc_gemm(p,tmp,ds,beta=1.0_wp)
+   end if
    call mctc_gemm(dps,s,f(:,:,1),beta=1.0_wp)
    call mctc_gemm(f(:,:,2),s,tmp)
    f(:,:,2)=0.5_wp*(tmp+transpose(tmp))

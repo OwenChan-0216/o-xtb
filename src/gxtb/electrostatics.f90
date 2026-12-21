@@ -16,6 +16,14 @@ module xtb_gxtb_electrostatics
    private
    public :: electrostatic_terms, pair_radius, spin_index
    integer, parameter :: spin_index(4,4)=reshape([1,2,3,4,2,5,6,7,3,6,8,9,4,7,9,10],[4,4])
+   !> Mulliken values and their conjugate potentials in atomic units.
+   type, public :: moment_state
+      real(wp), allocatable :: q(:),qa(:),dip(:,:),quad(:,:),vsh(:),spin(:),vd(:,:),vq(:,:),dscale(:)
+   end type
+   real(wp), parameter :: light=0.012098131381864387_wp,heavy=0.008544252691968662_wp
+   real(wp), parameter :: coeff(*)=[0.3405910191_wp,0.1691310614_wp,0.074034339_wp,-0.02_wp]
+   real(wp), parameter :: slope(*)=[0.5_wp,1.0_wp,1.0_wp,1.0_wp]
+   public :: electrostatic_gradient
 contains
 
 !> Model-scaled D3 radius in bohr (CODATA 2018, as in the reference program).
@@ -31,7 +39,7 @@ end function
 !> (derivative wrt M). For alpha/beta combine with +/- the spin derivative.
 !> Supply P3 scale factors and P2 moments for the same geometry (bohr).
 !> For the zero-density initial Fock only, supply EEQ-BC charges in e.
-subroutine electrostatic_terms(env,z,xyz,scale,b,ints,p,m,e,f,shell_charge,atom_charge,guess)
+subroutine electrostatic_terms(env,z,xyz,scale,b,ints,p,m,e,f,shell_charge,atom_charge,guess,state)
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),scale(:,:),p(:,:),m(:,:)
@@ -40,6 +48,7 @@ subroutine electrostatic_terms(env,z,xyz,scale,b,ints,p,m,e,f,shell_charge,atom_
    real(wp), intent(out) :: e(7)
    real(wp), allocatable, optional, intent(out) :: shell_charge(:),atom_charge(:)
    real(wp), optional, intent(in) :: guess(:)
+   type(moment_state), optional, intent(out) :: state
    real(wp), allocatable, intent(out) :: f(:,:,:)
    real(wp), allocatable :: q(:),mag(:),qa(:),dip(:,:),quad(:,:),vs(:,:),va(:,:),vd(:,:),vq(:,:)
    real(wp) :: s
@@ -97,7 +106,7 @@ subroutine electrostatic_terms(env,z,xyz,scale,b,ints,p,m,e,f,shell_charge,atom_
    if (present(atom_charge)) atom_charge=qa
    vs=0.0_wp
    call isotropic(z,xyz,scale,b,q,qa,mag,e,vs)
-   call atomic_pairs(env,z,xyz,scale,qa,dip,quad,e,va,vd,vq)
+   call atomic_pairs(env,z,xyz,scale,qa,dip,quad,e,va,vd,vq,state)
    block
       logical :: failed
       call env%check(failed)
@@ -107,6 +116,16 @@ subroutine electrostatic_terms(env,z,xyz,scale,b,ints,p,m,e,f,shell_charge,atom_
       a=b%shell_atom(i)
       vs(i,5:6)=va(a,:)
    end do
+   if (present(state)) then
+      state%q=q
+      state%qa=qa
+      state%dip=dip
+      state%quad=quad
+      state%vsh=sum(vs(:,:6),dim=2)
+      state%spin=vs(:,7)
+      state%vd=vd
+      state%vq=vq
+   end if
    do u=1,l
       i=b%ao_shell(u)
       a=b%shell_atom(i)
@@ -183,7 +202,6 @@ end subroutine
 pure real(wp) function rep_kernel(a,b,r,rv,alpha) result(kernel)
    integer, intent(in) :: a,b
    real(wp), intent(in) :: r,rv,alpha
-   real(wp), parameter :: light=0.012098131381864387_wp,heavy=0.008544252691968662_wp
    real(wp) :: t,x,kp
    kernel=0.0_wp
    if (r>25.0_wp.or.r<1.e-6_wp) return
@@ -200,20 +218,20 @@ pure function sym(a,b) result(v)
    v=[a(1)*b(1),a(1)*b(2)+a(2)*b(1),a(2)*b(2),a(1)*b(3)+a(3)*b(1),a(2)*b(3)+a(3)*b(2),a(3)*b(3)]
 end function
 
-subroutine atomic_pairs(env,z,xyz,scale,q,dip,quad,e,va,vd,vq)
+subroutine atomic_pairs(env,z,xyz,scale,q,dip,quad,e,va,vd,vq,state)
+   type(moment_state), optional, intent(inout) :: state
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),scale(:,:),q(:),dip(:,:),quad(:,:)
    real(wp), intent(inout) :: e(:)
    real(wp), intent(out) :: va(:,:),vd(:,:),vq(:,:)
-   real(wp), parameter :: coeff(*)=[0.3405910191_wp,0.1691310614_wp,0.074034339_wp,-0.02_wp]
-   real(wp), parameter :: slope(*)=[0.5_wp,1.0_wp,1.0_wp,1.0_wp]
    real(wp) :: ze(size(z)),r,rv,alpha,ker,k(4),v(3),r2,rr(6),d(3),qr(3),rd,rqr
    integer :: i,j
    ze=rep_zeff(z)*(1.0_wp-rep_q(z)*q)
    va=0.0_wp
    vd=0.0_wp
    vq=0.0_wp
+   if (present(state)) allocate(state%dscale(size(z)))
    ! Directed rows make the dipole and quadrupole potentials local to i.
    do i=1,size(z)
       do j=1,size(z)
@@ -241,8 +259,131 @@ subroutine atomic_pairs(env,z,xyz,scale,q,dip,quad,e,va,vd,vq)
          vq(:,i)=vq(:,i)+q(j)*rr*k(2)-(5*rr*rd-2*r2*sym(v,d))*k(3) &
             & +(35*rr*rqr-20*r2*sym(v,qr)+3*r2*r2*[1,2,1,2,2,1]*quad(:,j))*k(4)/3
       end do
+      if (present(state)) state%dscale(i)=dot_product(vd(:,i),dip(:,i))
       vd(:,i)=vd(:,i)*scale(i,4)
    end do
    e(6)=0.5_wp*(dot_product(q,va(:,2))+sum(dip*vd)+sum(quad*vq))
+end subroutine
+
+!> Accumulate explicit derivatives at fixed Mulliken moments. grad is in
+!> Eh/bohr and wc in Eh per main-model CN. The latter includes scale response.
+subroutine electrostatic_gradient(z,xyz,scale,dscale,b,st,grad,wc)
+   integer, intent(in) :: z(:)
+   real(wp), intent(in) :: xyz(:,:),scale(:,:),dscale(:,:)
+   type(gxtb_basis), intent(in) :: b
+   type(moment_state), intent(in) :: st
+   real(wp), intent(inout) :: grad(:,:),wc(:)
+   real(wp) :: u(b%nsh),du(b%nsh),rr(b%nsh),g3(b%nsh),ze(b%nat)
+   real(wp) :: r,eta,ex,gamma,x,tau,dt,dr,dh,fac,w2,w3,v(3),dv(3),al,rv,da,den
+   integer :: i,j,a,c,k
+   associate(q=>st%q,qa=>st%qa)
+   do i=1,b%nsh
+      a=b%shell_atom(i)
+      k=i-b%first_shell(a)+1
+      fac=1+0.0125_wp*(erf(qa(a)-0.666666666_wp)+erf(qa(a)+0.666666666_wp))
+      wc(a)=wc(a)+ipea(k,z(a))*dscale(a,2)*fac*q(i)
+      u(i)=shell_hubbard(k,z(a))*hubbard(z(a))*scale(a,3)
+      du(i)=shell_hubbard(k,z(a))*hubbard(z(a))*dscale(a,3)
+      rr(i)=ref_occ(k,z(a))-zeff_shell(k,z(a))
+      g3(i)=hubbard_deriv(z(a))*pg_tb3_kshell(b%scf(i)%l+1)*q(i)**2/3
+   end do
+   do i=1,b%nsh
+      a=b%shell_atom(i)
+      do j=1,i
+         c=b%shell_atom(j)
+         eta=2/(1/u(i)+1/u(j))
+         w2=q(i)*q(j)
+         w3=g3(i)*q(j)+g3(j)*q(i)
+         if (i==j) then
+            w2=w2/2
+            w3=w3/2
+         end if
+         if (a==c) then
+            dh=w2-w3*2*0.2093327496_wp*eta
+         else
+            w2=w2+q(i)*rr(j)+q(j)*rr(i)
+            v=xyz(:,a)-xyz(:,c)
+            r=norm2(v)
+            ex=exp(-0.294621155_wp*r)
+            gamma=1/(r+ex/eta)
+            x=r/eta
+            tau=1.3_wp*x
+            dt=2.3_wp*exp(-tau)*(1-2*tau+0.5_wp*tau**2)
+            dr=-w2*gamma**2*(1-0.294621155_wp*ex/eta)+w3*dt/eta
+            dh=(w2*ex*gamma**2-w3*dt*r)/eta**2
+            grad(:,a)=grad(:,a)+dr*v/r
+            grad(:,c)=grad(:,c)-dr*v/r
+         end if
+         wc(a)=wc(a)+dh*0.5_wp*(eta/u(i))**2*du(i)
+         wc(c)=wc(c)+dh*0.5_wp*(eta/u(j))**2*du(j)
+      end do
+   end do
+   ze=rep_zeff(z)*(1-rep_q(z)*qa)
+   wc=wc+st%dscale*dscale(:,4)
+   do i=1,b%nat
+      do j=1,i-1
+         v=xyz(:,j)-xyz(:,i)
+         r=norm2(v)
+         rv=pair_radius(z(i),z(j))
+         den=scale(i,1)+scale(j,1)
+         al=scale(i,1)*scale(j,1)/den
+         call rep_derivative(z(i),z(j),r,rv,al,dr,da)
+         da=da*ze(i)*ze(j)
+         wc(i)=wc(i)+da*(scale(j,1)/den)**2*dscale(i,1)
+         wc(j)=wc(j)+da*(scale(i,1)/den)**2*dscale(j,1)
+         call aes_derivative(v,r,rv,qa(i),qa(j),st%dip(:,i)*scale(i,4),st%dip(:,j)*scale(j,4), &
+            & st%quad(:,i),st%quad(:,j),dv)
+         dv=dv+ze(i)*ze(j)*dr*v/r
+         grad(:,j)=grad(:,j)+dv
+         grad(:,i)=grad(:,i)-dv
+      end do
+   end do
+   end associate
+end subroutine
+
+pure subroutine rep_derivative(a,b,r,rv,al,dr,da)
+   integer, intent(in) :: a,b
+   real(wp), intent(in) :: r,rv,al
+   real(wp), intent(out) :: dr,da
+   real(wp) :: x,t,ga,gb,poly,terms(4)
+   dr=0.0_wp
+   da=0.0_wp
+   if (r>25.0_wp.or.r<1.e-6_wp) return
+   x=r+sqrt(rep_roffset(a)*rep_roffset(b))
+   t=rv/r
+   ga=0.0046511298_wp*exp(-0.73_wp*al*x*x)
+   gb=exp(-al*x*sqrt(x))
+   terms=[0.5_wp*(rep_k1(a)+rep_k1(b))/r,0.5_wp*(merge(light,heavy,a<=2)+merge(light,heavy,b<=2))*t*t, &
+      & 0.011095539524126988_wp*t**3,0.011607795128002491_wp*t**4]
+   poly=1+sum(terms)
+   dr=-al*(1.46_wp*x*ga+1.5_wp*sqrt(x)*gb)*poly-(ga+gb)*sum([1,2,3,4]*terms)/r
+   da=-(0.73_wp*x*x*ga+x*sqrt(x)*gb)*poly
+end subroutine
+
+! Differentiate the four multipole contractions before radial damping.
+pure subroutine aes_derivative(v,r,rv,qi,qj,di,dj,ai,aj,dv)
+   real(wp), intent(in) :: v(3),r,rv,qi,qj,di(3),dj(3),ai(6),aj(6)
+   real(wp), intent(out) :: dv(3)
+   integer, parameter :: powers(*)=[3,5,7,9],idx(*)=[1,2,4,2,3,5,4,5,6]
+   real(wp) :: ti(3,3),tj(3,3),vi(3),vj(3),ri,rj,si,sj,dd,qq,qd,vv,r2,k(4),dk(4),e(4),d(3,4)
+   ti=reshape(ai(idx),[3,3]); tj=reshape(aj(idx),[3,3])
+   vi=matmul(ti,v); vj=matmul(tj,v)
+   ri=dot_product(v,di); rj=dot_product(v,dj)
+   si=dot_product(v,vi); sj=dot_product(v,vj)
+   dd=dot_product(di,dj); qq=sum(ti*tj)
+   qd=dot_product(di,vj)-dot_product(dj,vi)
+   vv=dot_product(vi,vj)
+   r2=r*r
+   e(1)=qj*ri-qi*rj
+   e(2)=qj*si+qi*sj+dd*r2-3*ri*rj
+   e(3)=5*(ri*sj-rj*si)-2*r2*qd
+   e(4)=(35*si*sj-20*r2*vv)/3+qq*r2**2
+   d(:,1)=qj*di-qi*dj
+   d(:,2)=2*(qj*vi+qi*vj+dd*v)-3*(ri*dj+rj*di)
+   d(:,3)=5*(di*sj-dj*si+2*(ri*vj-rj*vi))-4*v*qd-2*r2*(matmul(tj,di)-matmul(ti,dj))
+   d(:,4)=(70*(vi*sj+vj*si)-40*v*vv-20*r2*(matmul(ti,vj)+matmul(tj,vi)))/3+4*qq*r2*v
+   k=0.5_wp*coeff*(1+erf(slope*(r-rv)))/r**powers
+   dk=coeff*slope*exp(-(slope*(r-rv))**2)/sqrt(pi)/r**powers-k*powers/r
+   dv=matmul(d,k)+v*dot_product(e,dk)/r
 end subroutine
 end module xtb_gxtb_electrostatics

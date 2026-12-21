@@ -23,10 +23,11 @@ end function
 
 ! The Gaussian multiplicity uses rounded reference CN, but distances in
 ! the weight exponent use reference covalent CN. Do not interchange them.
-pure function spectrum(z,other,cn) result(pol)
+pure subroutine spectrum(z,other,cn,pol,dpol)
+   real(wp), intent(out) :: pol(23),dpol(23)
    integer, intent(in) :: z,other
    real(wp), intent(in) :: cn
-   real(wp) :: pol(23),w(7),wf,d,norm,sec,alpha(23)
+   real(wp) :: w(7),dw(7),wf,d,norm,sec,alpha(23),x
    integer :: k,n,r,g,bins(0:19),idx(7),mult,s
    k=7*(z-1)
    n=refn(z)
@@ -38,11 +39,14 @@ pure function spectrum(z,other,cn) result(pol)
       bins(idx(r))=bins(idx(r))+1
    end do
    w=0.0_wp
+   dw=0.0_wp
    do r=1,n
       mult=bins(idx(r))
       d=cn-d4_refcovcn(k+r)
       do g=1,mult*(mult+1)/2
-         w(r)=w(r)+exp(-g*wf*d*d)
+         x=exp(-g*wf*d*d)
+         w(r)=w(r)+x
+         dw(r)=dw(r)-2*g*wf*d*x
       end do
    end do
    norm=sum(w)
@@ -51,28 +55,47 @@ pure function spectrum(z,other,cn) result(pol)
       w(:n)=merge(1.0_wp,0.0_wp,abs(d4_refcovcn(k+1:k+n)-d)<1.e-12_wp)
    else
       w=w/norm
+      dw=(dw-w*sum(dw))/norm
    end if
+   if (norm<=1.0_wp/huge(norm)) dw=0.0_wp
    pol=0.0_wp
+   dpol=0.0_wp
    do r=1,n
       s=refsys(r,z)
       if (s==0) cycle
       sec=charge(s,d4_refh(k+r))/charge(s,0.0_wp)
       alpha=ascale(r,z)*(alphaiw(:,r,z)-hcount(r,z)*sscale(s)*secaiw(:,s)*sec)
       pol=pol+max(alpha,0.0_wp)*(w(r)/charge(z,d4_refq(k+r)))
+      dpol=dpol+max(alpha,0.0_wp)*(dw(r)/charge(z,d4_refq(k+r)))
    end do
+end subroutine
+
+pure real(wp) function quad(prod)
+   real(wp), intent(in) :: prod(23)
+   quad=1.5_wp/pi*sum((prod(2:)+prod(:22))*(freq(2:)-freq(:22)))
 end function
 
 !> Two-body energy and neutral three-body ATM energy in Eh, and the
 !> two-body potential dE/dq in Eh/e. Inputs: prepared geometry in bohr
 !> and atomic Mulliken charges, not the P3 EEQ-BC guess.
-subroutine dispersion_terms(z,xyz,q,e,potential)
+!> Optional gradient at fixed Mulliken charges includes the independent
+!> revD4 coordination response and all three ATM distances (Eh/bohr).
+subroutine dispersion_terms(z,xyz,q,e,potential,grad)
+   real(wp), optional, intent(out) :: grad(:,:)
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),q(:)
    real(wp), intent(out) :: e(2),potential(:)
    real(wp), allocatable :: r2(:,:),pair(:,:),cn(:),r4(:),val(:),dv(:),neutral(:)
    real(wp) :: r,rc,x,rho,re,kij,prod(23),a,b,c,ang,six
    integer :: i,j,k,n
+   real(wp), allocatable :: dr(:,:),dc(:,:),ratio(:,:),wc(:,:),weight(:)
+   real(wp) :: si(23),sj(23),di(23),dj(23),dre,v(3),w,fac,abc(3),dangle(3),arg,der
    n=size(z)
+   if (present(grad)) then
+      allocate(dr(n,n),dc(n,n),ratio(n,n),wc(n,n),weight(n))
+      grad=0.0_wp
+      dr=0.0_wp; dc=0.0_wp; ratio=0.0_wp; wc=0.0_wp; weight=0.0_wp
+   end if
    allocate(r2(n,n),pair(n,n),cn(n),r4(n),val(n),dv(n),neutral(n))
    cn=0.0_wp
    pair=0.0_wp
@@ -100,13 +123,31 @@ subroutine dispersion_terms(z,xyz,q,e,potential)
          rho=sqrt(3*r4(i)*r4(j))
          re=0.5_wp*8.5302496868_wp*(1+erf(-0.5395219242_wp*(r-0.654_wp*rho)))
          ! Linearity permits weighting the two atomic spectra before quadrature.
-         prod=spectrum(z(i),z(j),cn(i))*spectrum(z(j),z(i),cn(j))
-         kij=1.5_wp/pi*sum((prod(2:)+prod(:22))*(freq(2:)-freq(:22)))
+         call spectrum(z(i),z(j),cn(i),si,di)
+         call spectrum(z(j),z(i),cn(j),sj,dj)
+         prod=si*sj
+         kij=quad(prod)
          six=kij/(r+re)**6
          if (r2(i,j)>=1.e-12_wp) then
             e(1)=e(1)-val(i)*val(j)*six
             potential(i)=potential(i)-dv(i)*val(j)*six
             potential(j)=potential(j)-dv(j)*val(i)*six
+         end if
+         if (present(grad)) then
+            arg=0.5395219242_wp*(r-0.654_wp*rho)
+            dre=-8.5302496868_wp*0.5395219242_wp*exp(-arg*arg)/sqrt(pi)
+            ratio(i,j)=-6*(1+dre)/(r+re)
+            dc(i,j)=quad(di*sj)/(r+re)**6
+            dc(j,i)=quad(si*dj)/(r+re)**6
+            if (r2(i,j)>=1.e-12_wp) then
+               dr(i,j)=-val(i)*val(j)*six*ratio(i,j)
+               weight(i)=weight(i)-val(i)*val(j)*dc(i,j)
+               weight(j)=weight(j)-val(i)*val(j)*dc(j,i)
+            end if
+            if (six/=0.0_wp) then
+               wc(i,j)=dc(i,j)/six
+               wc(j,i)=dc(j,i)/six
+            end if
          end if
          if (r>25.0_wp) cycle
          pair(i,j)=sqrt(abs(neutral(i)*neutral(j)*six))
@@ -114,9 +155,38 @@ subroutine dispersion_terms(z,xyz,q,e,potential)
             if (pair(i,k)==0.0_wp.or.pair(j,k)==0.0_wp) cycle
             a=r2(i,j); b=r2(i,k); c=r2(j,k)
             ang=1.0_wp+0.375_wp*(a+b-c)*(a+c-b)*(b+c-a)/(a*b*c)
-            e(2)=e(2)+1.826410691_wp*pair(i,j)*pair(i,k)*pair(j,k)*ang
+            fac=1.826410691_wp*pair(i,j)*pair(i,k)*pair(j,k)
+            e(2)=e(2)+fac*ang
+            if (present(grad)) then
+               abc=[a+b-c,a+c-b,b+c-a]
+               dangle=0.375_wp/(a*b*c)*[abc(2)*abc(3)+abc(1)*(abc(3)-abc(2)), &
+                  & abc(2)*abc(3)+abc(1)*(abc(2)-abc(3)),abc(1)*(abc(2)+abc(3))-abc(2)*abc(3)] &
+                  & -(ang-1)/[a,b,c]
+               w=fac*ang/2
+               dr(i,j)=dr(i,j)+2*fac*sqrt(a)*dangle(1)+w*ratio(i,j)
+               dr(i,k)=dr(i,k)+2*fac*sqrt(b)*dangle(2)+w*ratio(i,k)
+               dr(j,k)=dr(j,k)+2*fac*sqrt(c)*dangle(3)+w*ratio(j,k)
+               weight(i)=weight(i)+w*(wc(i,j)+wc(i,k))
+               weight(j)=weight(j)+w*(wc(j,i)+wc(j,k))
+               weight(k)=weight(k)+w*(wc(k,i)+wc(k,j))
+            end if
          end do
       end do
    end do
+   if (present(grad)) then
+      do i=1,n
+         do j=1,i-1
+            r=sqrt(r2(i,j))
+            der=dr(i,j)
+            if (r<=30.0_wp.and.r>=1.e-6_wp) then
+               rc=d4_rcov(z(i))+d4_rcov(z(j))
+               der=der-(weight(i)+weight(j))*7.5_wp*exp(-(7.5_wp*(r-rc)/rc)**2)/(rc*sqrt(pi))
+            end if
+            v=der*(xyz(:,i)-xyz(:,j))/r
+            grad(:,i)=grad(:,i)+v
+            grad(:,j)=grad(:,j)-v
+         end do
+      end do
+   end if
 end subroutine
 end module xtb_gxtb_revd4

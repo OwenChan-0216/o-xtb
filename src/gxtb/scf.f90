@@ -28,6 +28,8 @@ module xtb_gxtb_scf
       integer :: iterations=0, fallbacks=0
       real(wp) :: energy=0.0_wp, core=0.0_wp, terms(14)=0.0_wp, entropy_term=0.0_wp
       real(wp), allocatable :: energies(:),residual(:),electrons(:,:),occupations(:,:,:)
+      !> Input density of the last raw Fock build (for program-mode gradients).
+      real(wp), allocatable :: input_density(:,:,:)
       real(wp), allocatable :: density(:,:,:),coeff(:,:,:),eps(:,:),mixed(:,:,:),overlap(:,:)
    end type
 
@@ -251,6 +253,7 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res)
    rmet=.false.
    do it=1,limit
       call mix(hist,it,opts,raw,res%mixed,res%residual(it),res%fallbacks)
+      if (it>1) res%input_density=res%density
       res%entropy_term=0.0_wp
       do s=1,ns
          call diagonalize(env,res%overlap,res%mixed(:,:,s),target(s),kt,factor,res%eps(:,s),res%coeff(:,:,s), &
