@@ -6051,7 +6051,7 @@ BANNER_AFFILIATION = [
 ]
 BANNER_TEXT = BANNER_DESCRIPTION + BANNER_AFFILIATION
 BANNER_VERSION = [
-    "* OxTB version 0.5.6 *",
+    "* OxTB version 0.5.7 *",
     "* xTB version 6.8.0 *",
 ]
 BANNER_LEGAL = [
@@ -6157,7 +6157,7 @@ def check_banner(exe, inp, rundir):
     for line in lines:
         if line.strip() == BANNER_OLD:
             fail("the old boxed xTB banner is still printed", output)
-    print("--version banner: %d centred lines, product 0.5.6, engine 6.8.0, "
+    print("--version banner: %d centred lines, product 0.5.7, engine 6.8.0, "
           "build date %s, commit %s"
           % (len(block), date, banner_commit or "none"))
 
