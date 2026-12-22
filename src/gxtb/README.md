@@ -1,4 +1,4 @@
-# g-xTB 2.0.1 molecular calculator (P1–P7)
+# g-xTB 2.0.1 molecular calculator and PES tasks (P1–P8)
 
 `oxtb water.xyz --gxtb --grad --ljson` selects the native molecular
 calculator. `--sp` is the default. `newGxTBCalculator` constructs an
@@ -6,9 +6,29 @@ independent `TCalculator` before any GFN wavefunction or restart setup.
 Both tasks evaluate the Cartesian derivative; only `--grad` writes the
 Turbomole and ORCA files. `$fix` projects the reported gradient before
 its norm is computed. No orbital gap, strain or restart data are exposed.
-Only molecular single points and gradients are currently wired to the CLI;
-PES tasks, solvation, generic properties and explicit restart requests are
-rejected. See `oxtb --help --gxtb` for the supported controls.
+The same calculator supplies `--opt`, `--ohess`, `--lopt`, `--lscan`,
+`--lts`, `--lirc`, `--lvib` and native `--hess`. Electronic restarts other
+than `off`, native optimization engines, periodic systems, solvation and
+generic property requests are rejected. Reusing a geometry or band is not
+an electronic restart.
+
+## PES validation and limits
+
+The two numerical Hessian routes use independent central differences of
+cold analytic gradients. `--hess` uses the native frequency driver;
+`--lvib` uses the suite provider and accepts `--lvib-hess-step` (bohr),
+`--lvib-sccacc` and `--lvib-hess-jobs`. Compare at a stationary geometry:
+projection conventions can differ away from stationarity. Reported zero IR
+and Raman intensities are placeholders. D2 model Hessians are not defined
+beyond Rn. Cold starts do not guarantee following the same electronic root
+across geometries: inspect step and SCF sensitivity before interpreting
+soft modes or near-degenerate electronic states.
+
+The `gxtb-pes` tests reproduce water optimization, bidirectional and grid
+scans, NH3 inversion via P-RFO and CI-NEB, and a two-ended GS IRC. They
+compare Cartesian Hessians, frequencies and mode directions at the water
+minimum and NH3 saddle, and independently check both endpoint spectra.
+See `test/unit/gxtb_pes_check.py` for the geometries and controls.
 
 `xtb_gxtb_parameters`
 provides `get_gxtb_element(env, z, element)` for H–Lr. Check `env` before using

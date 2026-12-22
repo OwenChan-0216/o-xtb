@@ -93,16 +93,22 @@ specify number of unpaired electrons as \fIINT\fP, overrides \f(CR.UHF\fP file a
 \fB\-\-gxtb\fP
 .RS 4
 Select native g\-xTB 2.0.1 instead of GFN for an isolated molecule.
-Supports \fB\-\-sp\fP (default) or \fB\-\-grad\fP with analytic Cartesian derivatives.
+Supports \fB\-\-sp\fP (default), \fB\-\-grad\fP with analytic Cartesian derivatives,
+\fB\-\-hess\fP and the landscape tasks \fB\-\-opt\fP, \fB\-\-ohess\fP, \fB\-\-lopt\fP, \fB\-\-lscan\fP,
+\fB\-\-lts\fP, \fB\-\-lirc\fP and \fB\-\-lvib\fP. Use a landscape optimizer, not ANCopt.
 Each evaluation starts cold, ignoring \f(CRxtbrestart\fP and \f(CR.xtbrc\fP; no restart
-is written. Defaults: \fB\-\-acc\fP 1, \fB\-\-etemp\fP 0 K and spin from electron parity.
+is written. The only electronic restart policy is \f(CRoff\fP. Defaults for
+single points: \fB\-\-acc\fP 1, \fB\-\-etemp\fP 0 K and spin from electron parity.
 Use \fB\-\-chrg\fP for charge and \fB\-\-uhf\fP for unpaired electrons. The separate
 \fB\-\-input\fP file supports \f(CR$fix\fP with \f(CRatoms:\fP and \f(CR$scc\fP with \f(CRmaxiterations=\fP.
-Fixed atoms have zero reported gradient. Use \fB\-\-ljson\fP for energy, gradient
-norm, method, spin, temperature, accuracy and SCF iteration count. The
-\fB\-\-grad\fP run also writes \f(CRgradient\fP, \f(CRenergy\fP and the \f(CR.engrad\fP file.
-Other methods, \fB\-\-restart\fP, solvation, property requests, \fB\-\-json\fP and
-geometry or path workflows are unsupported and cause an error.
+Fixed atoms have zero reported gradient. Use \fB\-\-ljson\fP for task results.
+The \fB\-\-grad\fP run also writes \f(CRgradient\fP, \f(CRenergy\fP and the \f(CR.engrad\fP file.
+Hessians default to central differences of gradients. To check stability,
+vary \fB\-\-lvib\-hess\-step\fP (bohr) and \fB\-\-lvib\-sccacc\fP. Different SCF roots
+at nearby geometries invalidate a difference. Zero IR and Raman entries are
+placeholders, not computed intensities. For atoms beyond Rn use numerical
+Hessians instead of the D2 model. Other Hamiltonians, \fB\-\-restart\fP, solvation,
+generic property requests and \fB\-\-json\fP are unsupported and cause an error.
 .RE
 .sp
 \fB\-\-gfn, \-\-gfn0, \-\-gfn1, \-\-gfn2\fP [\fIINT\fP]

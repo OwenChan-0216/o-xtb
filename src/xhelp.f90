@@ -1063,12 +1063,14 @@ subroutine help(iunit, topic, status, values_only)
       "    optionally, calculate numerical gradients and write them to the ceh.charges.numgrad file", &
       "    with an adjustable step size for the numerical gradients."])
    call add("--gxtb", "hamiltonian", &
-      "native g-xTB 2.0.1, cold molecular SP and analytic gradients", &
+      "native g-xTB 2.0.1 for molecular energies, gradients and PES", &
       [character(len=160) :: &
-      "    use g-xTB 2.0.1 instead of GFN for --sp (default) or --grad.", &
-      "    Isolated molecules only; default --etemp 0 K, --acc 1 and automatic", &
-      "    spin parity. Use --uhf for the number of unpaired electrons.", &
-      "    Cold start only; no xtbrestart, solvation, properties or optimization.", &
+      "    use g-xTB 2.0.1 for --sp (default), --grad, --hess, --opt, --ohess,", &
+      "    --lopt, --lscan, --lts, --lirc or --lvib. Use landscape optimizers only.", &
+      "    Isolated molecules; default --etemp 0 K and automatic spin parity.", &
+      "    Use --uhf for unpaired electrons. Each SCF starts cold (restart off).", &
+      "    Hessians use gradient differences; no IR or Raman intensities.", &
+      "    No xtbrestart, solvation, other Hamiltonians or property requests.", &
       "    Use --ljson for results. Only $fix atoms: and $scc maxiterations=", &
       "    are supported in a separate --input file; .xtbrc is not applied."])
    call add("--gfn INT", "hamiltonian", &

@@ -214,16 +214,18 @@ H   0.75860200000000   0.00000000000000  -0.50428400000000
 H  -0.75860200000000   0.00000000000000  -0.50428400000000
 ```
 
-For a native g-xTB 2.0.1 molecular single point or analytic gradient:
+For native g-xTB 2.0.1 molecular calculations (run each in its own directory):
 
 ```sh
 oxtb water.xyz --gxtb --sp
 oxtb water.xyz --gxtb --grad --ljson
+oxtb water.xyz --gxtb --ohess tight --ljson
 ```
 
-This method uses a cold SCF at 0 K by default. It currently supports only
-isolated-molecule single points and gradients, not optimization, solvation
-or restart. See `oxtb --help --gxtb` for controls.
+This method uses a cold SCF at 0 K by default. It supports the molecular
+landscape tasks, including scans, saddle searches and IRC. Hessians use
+gradient differences; IR and Raman intensities are not computed. No
+solvation, periodic systems or electronic restarts. See `oxtb --help --gxtb`.
 
 A single point (`--sp`, GFN2-xTB):
 

@@ -99,10 +99,13 @@ input_file
 
 For `--gxtb`, `provenance.method` is `g-xTB 2.0.1`, and `spin` is the
 actual number of unpaired electrons even when inferred from parity.
-`counters.scf_iterations` counts cold SCF iterations; `values.etemp` (K)
-and `values.accuracy` record the effective settings. `values.gnorm` is the
-norm in Eh/bohr after projecting fixed atoms. Use `--ljson`, not `--json`,
-for this calculator.
+For `--sp`, `--grad` and `--hess`, `counters.scf_iterations` counts the
+reference SCF iterations; `values.etemp` (K) and `values.accuracy` record
+its settings. `values.gnorm` is the norm in Eh/bohr after projecting fixed
+atoms. Landscape tasks use their usual task-specific counters and values.
+For example, `--gxtb --ohess tight --ljson` writes `landscape_opt.json`
+and, on optimization success, `landscape_vib.json`. Use `--ljson`, not
+`--json`, for this calculator.
 
 ## Frozen properties
 

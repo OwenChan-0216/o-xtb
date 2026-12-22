@@ -83,16 +83,22 @@ OPTIONS
 
 *--gxtb*::
     Select native g-xTB 2.0.1 instead of GFN for an isolated molecule.
-    Supports *--sp* (default) or *--grad* with analytic Cartesian derivatives.
+    Supports *--sp* (default), *--grad* with analytic Cartesian derivatives,
+    *--hess* and the landscape tasks *--opt*, *--ohess*, *--lopt*, *--lscan*,
+    *--lts*, *--lirc* and *--lvib*. Use a landscape optimizer, not ANCopt.
     Each evaluation starts cold, ignoring `xtbrestart` and `.xtbrc`; no restart
-    is written. Defaults: *--acc* 1, *--etemp* 0 K and spin from electron parity.
+    is written. The only electronic restart policy is `off`. Defaults for
+    single points: *--acc* 1, *--etemp* 0 K and spin from electron parity.
     Use *--chrg* for charge and *--uhf* for unpaired electrons. The separate
     *--input* file supports `$fix` with `atoms:` and `$scc` with `maxiterations=`.
-    Fixed atoms have zero reported gradient. Use *--ljson* for energy, gradient
-    norm, method, spin, temperature, accuracy and SCF iteration count. The
-    *--grad* run also writes `gradient`, `energy` and the `.engrad` file.
-    Other methods, *--restart*, solvation, property requests, *--json* and
-    geometry or path workflows are unsupported and cause an error.
+    Fixed atoms have zero reported gradient. Use *--ljson* for task results.
+    The *--grad* run also writes `gradient`, `energy` and the `.engrad` file.
+    Hessians default to central differences of gradients. To check stability,
+    vary *--lvib-hess-step* (bohr) and *--lvib-sccacc*. Different SCF roots
+    at nearby geometries invalidate a difference. Zero IR and Raman entries are
+    placeholders, not computed intensities. For atoms beyond Rn use numerical
+    Hessians instead of the D2 model. Other Hamiltonians, *--restart*, solvation,
+    generic property requests and *--json* are unsupported and cause an error.
 
 *--gfn, --gfn0, --gfn1, --gfn2* ['INT']::
     specify parametrisation of GFN-xTB: 0 (GFN0-xTB), 1 (GFN1-xTB),
