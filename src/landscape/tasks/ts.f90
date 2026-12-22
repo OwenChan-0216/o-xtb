@@ -1160,12 +1160,11 @@ subroutine ts_report_ignored_options(env, settings)
          & 'the neb, cineb and autoneb searches only')
    end if
 
-   ! --- the band kernel plus the GSM growth control ----------------------
+   ! Both string and gsm use landscape_string_optimize, including its
+   ! climbing node, alignment, displacement cap and maximum force RMS.
    if (settings%path%climb .neqv. dflt%path%climb) then
-      if (.not. ts_method_reads(method, [p_landscape_ts_neb, p_landscape_ts_cineb, &
-            & p_landscape_ts_autoneb, p_landscape_ts_gsm])) &
-         & call report_ignored_ts_option(env, '--lts-climb', method, &
-         & 'the neb, cineb, autoneb and gsm searches only')
+      if (.not. landscape_ts_method_is_band(method)) &
+         & call report_ignored_ts_option(env, '--lts-climb', method, 'the band searches only')
    end if
    if (settings%path%climb_switch_rms /= dflt%path%climb_switch_rms) then
       if (.not. ts_method_reads(method, [p_landscape_ts_neb, p_landscape_ts_cineb, &
@@ -1174,22 +1173,16 @@ subroutine ts_report_ignored_options(env, settings)
          & 'the neb, cineb and autoneb searches only')
    end if
    if (settings%path%align .neqv. dflt%path%align) then
-      if (.not. ts_method_reads(method, [p_landscape_ts_neb, p_landscape_ts_cineb, &
-            & p_landscape_ts_autoneb, p_landscape_ts_gsm])) &
-         & call report_ignored_ts_option(env, '--lts-no-align', method, &
-         & 'the neb, cineb, autoneb and gsm searches only')
+      if (.not. landscape_ts_method_is_band(method)) &
+         & call report_ignored_ts_option(env, '--lts-no-align', method, 'the band searches only')
    end if
    if (settings%path%max_displ /= dflt%path%max_displ) then
-      if (.not. ts_method_reads(method, [p_landscape_ts_neb, p_landscape_ts_cineb, &
-            & p_landscape_ts_autoneb, p_landscape_ts_gsm])) &
-         & call report_ignored_ts_option(env, '--lts-max-displ', method, &
-         & 'the neb, cineb, autoneb and gsm searches only')
+      if (.not. landscape_ts_method_is_band(method)) &
+         & call report_ignored_ts_option(env, '--lts-max-displ', method, 'the band searches only')
    end if
    if (settings%path%f_rms_max_tol /= dflt%path%f_rms_max_tol) then
-      if (.not. ts_method_reads(method, [p_landscape_ts_neb, p_landscape_ts_cineb, &
-            & p_landscape_ts_autoneb, p_landscape_ts_gsm])) &
-         & call report_ignored_ts_option(env, '--lts-frms-max', method, &
-         & 'the neb, cineb, autoneb and gsm searches only')
+      if (.not. landscape_ts_method_is_band(method)) &
+         & call report_ignored_ts_option(env, '--lts-frms-max', method, 'the band searches only')
    end if
 
    ! --- every band method ------------------------------------------------
