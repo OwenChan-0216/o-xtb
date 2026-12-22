@@ -9,6 +9,8 @@ module test_gxtb_scf
    use xtb_gxtb_scf, only : scf_options,scf_result,run_gxtb_scf,diis_weights
    use xtb_gxtb_fixed, only : fixed_geometry,prepare_fixed,evaluate_fixed
    use xtb_gxtb_calculator, only : newGxTBCalculator
+   use xtb_landscape_engine, only : landscape_engine,new_landscape_engine
+   use xtb_landscape_settings, only : p_landscape_restart_warm
    use xtb_type_calculator, only : TCalculator
    use xtb_type_data, only : scc_results
    use xtb_type_molecule, only : TMolecule,init
@@ -22,7 +24,45 @@ subroutine collect_gxtb_scf(testsuite)
    type(unittest_type), allocatable, intent(out) :: testsuite(:)
    testsuite=[new_unittest('official-scf',official),new_unittest('diis-singular',singular), &
       & new_unittest('invalid-scf',invalid),new_unittest('last-mixed-density',replay), &
-      & new_unittest('stretched-h2-branches',branches),new_unittest('calculator-aba',calculator_aba)]
+      & new_unittest('stretched-h2-branches',branches),new_unittest('calculator-aba',calculator_aba), &
+      & new_unittest('pes-electronic-state',pes_state)]
+end subroutine
+
+subroutine pes_state(error)
+   type(error_type), allocatable, intent(out) :: error
+   type(TEnvironment) :: env
+   type(TMolecule) :: mol
+   type(TRestart) :: chk
+   class(TCalculator), allocatable :: calc
+   type(landscape_engine) :: engine
+   real(wp) :: xyz(3,2),e(4),g(3,2),h(6,6)
+   logical :: failed
+   integer :: i
+   call init(env)
+   xyz=0.0_wp
+   xyz(1,2)=1.4_wp
+   call init(mol,[character(len=1) :: 'H','H'],xyz)
+   call newGxTBCalculator(calc,1.0_wp,0.0_wp,250)
+   call new_landscape_engine(engine)
+   engine%ctrl%etemp=0.0_wp
+   call engine%set_calculator(calc)
+   do i=1,4
+      mol%uhf=merge(2,0,i==2)
+      mol%chrg=merge(2.0_wp,0.0_wp,i==4)
+      call engine%energy_gradient(env,mol,chk,e(i),g,failed)
+      call check(error,.not.failed,'PES electronic state failed')
+      if (allocated(error)) return
+   end do
+   call check(error,e(1)==e(3).and.abs(e(2)-e(1))>0.01_wp.and.abs(e(4)-e(3))>0.01_wp,'stale electronic state')
+   if (allocated(error)) return
+   engine%ctrl%restart_mode=p_landscape_restart_warm
+   call engine%energy_gradient(env,mol,chk,e(1),g,failed)
+   call check(error,failed,'warm restart passed through cache')
+   if (allocated(error)) return
+   call env%rescue('expected restart refusal')
+   call engine%hessian(env,mol,chk,h,failed)
+   call check(error,failed,'warm Hessian accepted')
+   call engine%destroy()
 end subroutine
 
 subroutine calculator_aba(error)

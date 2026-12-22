@@ -1,6 +1,7 @@
 ! SPDX-License-Identifier: LGPL-3.0-or-later
 !> Molecular g-xTB 2.0.1 adapter. Froitzheim et al., doi:10.26434/chemrxiv-2025-bjxvt.
 module xtb_gxtb_calculator
+   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
    use xtb_mctc_accuracy, only : wp
    use xtb_type_calculator, only : TCalculator
    use xtb_type_environment, only : TEnvironment
@@ -12,7 +13,7 @@ module xtb_gxtb_calculator
    use xtb_gxtb_gradient, only : run_gxtb_gradient
    implicit none
    private
-   public :: TGxTBCalculator,newGxTBCalculator
+   public :: TGxTBCalculator,newGxTBCalculator, accepts_host_restart
 
    !> Cold-only calculator. No wavefunction or geometry cache across calls.
    type, extends(TCalculator) :: TGxTBCalculator
@@ -20,6 +21,7 @@ module xtb_gxtb_calculator
       integer :: iterations=0, spin=0
    contains
       procedure :: singlepoint
+      procedure :: hessian => cold_hessian
       procedure :: writeInfo
    end type
 contains
@@ -102,5 +104,69 @@ subroutine singlepoint(self,env,mol,chk,printlevel,restart,energy,gradient,sigma
       write(env%unit,'(a,f25.12,a)') '          | TOTAL ENERGY ',energy,' Eh   |'
       write(env%unit,'(a,f25.12,a)') '          | GRADIENT NORM',results%gnorm,' Eh/a0|'
    end if
+end subroutine
+
+!> A host request to reuse its checkpoint is meaningless for the cold solver.
+logical function accepts_host_restart(calc)
+   class(TCalculator), intent(in) :: calc
+   select type(calc)
+   class is(TGxTBCalculator)
+      accepts_host_restart=.false.
+   class default
+      accepts_host_restart=.true.
+   end select
+end function
+
+!> Native numerical Hessian (Eh/bohr**2). The default TCalculator driver
+!> requires restarts and cannot stop on failed displaced SCFs. Keep this
+!> path independent of the landscape provider and never mutate mol0 or chk0.
+subroutine cold_hessian(self,env,mol0,chk0,list,step,hess,dipgrad,polgrad,odlr,final_err)
+   class(TGxTBCalculator), intent(inout) :: self
+   type(TEnvironment), intent(inout) :: env
+   type(TMolecule), intent(in) :: mol0
+   type(TRestart), intent(in) :: chk0
+   integer, intent(in) :: list(:)
+   real(wp), intent(in) :: step
+   real(wp), intent(inout) :: hess(:,:),dipgrad(:,:)
+   real(wp), intent(inout), optional :: polgrad(:,:)
+   logical, intent(in), optional :: odlr
+   real(wp), intent(out), optional :: final_err
+   type(TMolecule) :: mol
+   type(TRestart) :: chk
+   class(TGxTBCalculator), allocatable :: probe
+   type(scc_results) :: result
+   real(wp) :: g(3,mol0%n,2),energy,sigma(3,3),gap
+   integer :: i,a,k,j,n
+   logical :: failed,unsupported
+   if (present(final_err)) final_err=0.0_wp
+   unsupported=present(polgrad).or..not.ieee_is_finite(step)
+   if (present(odlr)) unsupported=unsupported.or.odlr
+   n=3*mol0%n
+   if (unsupported.or.any(shape(hess)/=[n,n]).or.any(shape(dipgrad)/=[3,n]).or. &
+      & any(list<1).or.any(list>mol0%n)) then
+      call env%error('Unsupported g-xTB Hessian request','cold_hessian')
+      return
+   end if
+   if (step<=0.0_wp) then
+      call env%error('Invalid g-xTB Hessian step','cold_hessian')
+      return
+   end if
+   call mol%copy(mol0)
+   ! Preserve the reference geometry's SCF iteration count and spin for JSON.
+   allocate(probe,source=self)
+   dipgrad=0.0_wp ! no intensity model
+   do i=1,size(list)
+      a=list(i)
+      do k=1,3
+         do j=1,2
+            mol%xyz(k,a)=mol0%xyz(k,a)+(3-2*j)*step
+            call probe%singlepoint(env,mol,chk,0,.false.,energy,g(:,:,j),sigma,gap,result)
+            call env%check(failed)
+            if (failed) return
+         end do
+         mol%xyz(k,a)=mol0%xyz(k,a)
+         hess(:,3*(a-1)+k)=reshape((g(:,:,1)-g(:,:,2))/(2*step),[n])
+      end do
+   end do
 end subroutine
 end module xtb_gxtb_calculator

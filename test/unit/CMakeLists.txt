@@ -3874,6 +3874,10 @@ configure_file("../inputs/gxtb/fixed-all.dat" "gxtb-fixed-all.dat" COPYONLY)
 configure_file("../inputs/gxtb/scf.dat" "gxtb-scf.dat" COPYONLY)
 
 # Compare the compiled arrays, not a hash of generated source formatting.
+foreach(case IN ITEMS opt reaction guards)
+  add_test(NAME "o-xtb/gxtb-pes-${case}" COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/gxtb_pes_check.py" "$<TARGET_FILE:${XTB_EXE_NAME}>" "${case}")
+endforeach()
 add_test(NAME "o-xtb/gxtb-cli" COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/gxtb_cli_check.py" "$<TARGET_FILE:${XTB_EXE_NAME}>")
 add_executable(gxtb-gradient-probe gxtb_gradient_probe.f90)

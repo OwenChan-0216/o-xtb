@@ -2,6 +2,7 @@
 !
 ! Copyright (C) 2017-2021 Stefan Grimme
 ! Copyright (C) 2026 Leopold M. Seidler
+! Modified by the o-xtb landscape task suite, 2026.
 !
 ! xtb is free software: you can redistribute it and/or modify it under
 ! the terms of the GNU Lesser General Public License as published by
@@ -53,6 +54,7 @@ subroutine numhess( &
    use xtb_metadynamic
 
    use xtb_ptb_calculator, only: TPTBCalculator, newPTBcalculator
+   use xtb_gxtb_calculator, only: accepts_host_restart
 
    implicit none
 
@@ -116,7 +118,7 @@ subroutine numhess( &
 
    type(TMolecule) :: tmol
 
-   logical :: ex,rd
+   logical :: ex,rd,restart
    integer :: ich ! file handle
    integer :: err
    character(len=:),allocatable :: hname,fname
@@ -152,7 +154,10 @@ subroutine numhess( &
    end if
    scalh=set%scale_hess
 
-   call calc%singlepoint(env, mol, chk0, 0, .true., res%etot, res%grad, sr, egap, sccr)
+   restart=accepts_host_restart(calc)
+   call calc%singlepoint(env, mol, chk0, 0, restart, res%etot, res%grad, sr, egap, sccr)
+   call env%check(exitRun)
+   if (exitRun) return
 
    if (set%runtyp.eq.p_run_bhess) then
    write(env%unit,'(''kpush                :'',F10.5)') metaset%factor(metaset%nstruc)
@@ -239,6 +244,11 @@ subroutine numhess( &
       pold = 0.0_wp
       indx = [(i, i = 1, mol%n)]
       call calc%hessian(env, mol, chk0, indx, step, h, dipd)
+      call env%check(exitRun)
+      if (exitRun) then
+         calc%accuracy=set%acc
+         return
+      end if
 
       !> PTB entry for dipgrad calculation
       if (set%ptbsetup%ptb_in_hessian) then

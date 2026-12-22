@@ -320,6 +320,11 @@ contains
       if (gx%enabled) then
          if (allocated(gx%unsupported)) call env%error('--gxtb is incompatible with '//gx%unsupported, source)
          if (gx%invalid) call env%error('Invalid or repeated option for --gxtb', source)
+         if (landscape_native_engine/=0) call env%error('--gxtb requires a landscape optimizer',source)
+         if (any([lset%engine%restart_mode,lsset%engine%restart_mode,ltset%engine%restart_mode, &
+            & lircset%engine%restart_mode,lvset%engine%restart_mode]/=p_landscape_restart_off)) &
+            & call env%error('--gxtb supports only cold SCF; select restart off, not pin or warm',source)
+         set%gxtb=.true.
          call env%checkpoint('Invalid --gxtb command line')
       end if
 
@@ -627,7 +632,8 @@ contains
       ! Dispatch before the native converter, calculator and restart setup.
       if (gx%enabled) then
          block
-            logical :: ok
+            logical :: ok, suite
+            suite=landscape_is_suite_run(set%runtyp,landscape_native_engine)
             if (mol%info%two_dimensional.or.mol%npbc/=0) call env%error('--gxtb requires a 3D nonperiodic molecule',source)
             if (set%nalphabeta<0.or.set%oniom_settings%fixed_spin) call env%error('Invalid --gxtb spin',source)
             if (set%oniom_settings%fixed_chrgs) call env%error('Invalid --gxtb charge',source)
@@ -635,14 +641,34 @@ contains
             mol%chrg=real(set%ichrg,wp)
             mol%uhf=merge(set%nalphabeta,-1,gx%spin)
             call env%checkpoint('Invalid --gxtb molecular input')
+            env%strict=strict
+            if (suite) then
+               lset%input_file=fname
+               lsset%input_file=fname
+               ltset%input_file=fname
+               lircset%input_file=fname
+               lvset%input_file=fname
+               call landscape_engine_banner(env%unit,set%runtyp,landscape_native_engine,lset,lsset,ltset,lircset)
+            end if
+            if (set%runtyp==p_run_hess.or.set%runtyp==p_run_lvib.or.set%runtyp==p_run_ohess) &
+               & write(env%unit,'(a)') '   g-xTB: IR and Raman intensities unavailable; zeros are placeholders.'
             call newGxTBCalculator(calc,set%acc,set%etemp,set%maxscciter)
             call calc%writeInfo(env%unit,mol)
             allocate(g(3,mol%n))
             call start_timing(2)
-            call calc%singlepoint(env,mol,chk,2,.false.,etot,g,sigma,egap,res)
+            call calc%singlepoint(env,mol,chk,merge(0,2,suite.or.set%runtyp==p_run_hess),.false.,etot,g,sigma,egap,res)
             call stop_timing(2)
             call env%checkpoint('g-xTB single point failed')
-            if (lgrad) then
+            if (set%runtyp==p_run_hess) then
+               call numhess_header(env%unit)
+               call start_timing(5)
+               call numhess(env,mol,chk,calc,egap,set%etemp,set%maxscciter,etot,g,sigma,fres)
+               call stop_timing(5)
+               call env%checkpoint('g-xTB Hessian calculation failed')
+               call main_freq(env%unit,mol,chk%wfn,fres)
+               write(env%unit,'(a,f25.12,a)') '          | TOTAL ENERGY ',etot,' Eh   |'
+               write(env%unit,'(a,f25.12,a)') '          | GRADIENT NORM',res%gnorm,' Eh/a0|'
+            else if (lgrad.and..not.suite) then
                call writeResultsTurbomole(mol,energy=etot,gradient=g,sigma=sigma,iter_number=0)
                cdum='xtb-orca.engrad'
                if (allocated(basename)) cdum=basename//'.engrad'
@@ -653,17 +679,20 @@ contains
             select type (calc)
             type is (TGxTBCalculator)
                mol%uhf=calc%spin
-               if (lset%ljson) then
+               if (lset%ljson.and..not.suite) then
                   call landscape_json_write_run(env,mol,etot,res%gnorm,res%converged, &
                      & landscape_runtyp_task_name(set%runtyp),fname,ok,'g-xTB 2.0.1',calc%iterations,set%etemp,set%acc)
                   if (.not.ok) call env%error('Failed to write g-xTB JSON',source)
                end if
             end select
             call env%checkpoint('g-xTB result output failed')
-            call finalize_xtb(env,landscape_native_engine)
-            return
+            if (.not.suite) then
+               call finalize_xtb(env,landscape_native_engine)
+               return
+            end if
          end block
-      end if
+      else
+      ! Native setup and first single point. g-xTB joins at the common PES dispatch.
 
       ! ------------------------------------------------------------------------
       ! the xcontrol blocks the landscape suite does not execute
@@ -1236,6 +1265,8 @@ contains
 
       end if
 
+      end if ! native setup vs g-xTB
+
       ! ------------------------------------------------------------------------
       ! landscape suite (minimisation with the algorithms of src/landscape)
       !
@@ -1450,6 +1481,16 @@ contains
       end if
 
       ! ------------------------------------------------------------------------
+      if (gx%enabled) then
+         ! No GFN wavefunction exists. Task-specific output and JSON have
+         ! already been emitted; report the final task result, not the first SP.
+         write(env%unit,'(a,f25.12,a)') '          | TOTAL ENERGY ',res%e_total,' Eh   |'
+         write(env%unit,'(a,f25.12,a)') '          | GRADIENT NORM',res%gnorm,' Eh/a0|'
+         call env%show('g-xTB landscape diagnostics')
+         call finalize_xtb(env,landscape_native_engine)
+         return
+      end if
+
       ! automatic VIP and VEA single point (maybe after optimization)
       if (set%runtyp == p_run_vip .or. set%runtyp == p_run_vipea &
          & .or. set%runtyp == p_run_vomega) then
@@ -1880,7 +1921,8 @@ contains
       character(len=*), intent(in) :: name
       select case(name)
       case ('--gxtb','--sp','--scc','--grad','--ljson','--norestart','--strict','--namespace', &
-         & '-P','--parallel','--blas-threads')
+         & '-P','--parallel','--blas-threads','-o','--opt','--ohess','--hess','--cycles','--method', &
+         & '--lopt','--lscan','--lts','--lirc','--lvib')
          return
       case ('-I','--input')
          if (gx%input) gx%invalid=.true.
@@ -1898,6 +1940,8 @@ contains
          if (gx%spin) gx%invalid=.true.
          gx%spin=.true.
       case default
+         if (index(name,'--lopt-')==1.or.index(name,'--lscan-')==1.or.index(name,'--lts-')==1.or. &
+            & index(name,'--lirc-')==1.or.index(name,'--lvib-')==1) return
          if (.not.allocated(gx%unsupported)) gx%unsupported=name
       end select
    end subroutine
@@ -5076,6 +5120,7 @@ contains
       ! loop so that the decision does not depend on the position of `--strict`
       ! on the command line (CLI redesign section 17.5 5a).
       if (unknown_count > 0) then
+         if (gx%enabled) call env%error('Unknown --gxtb option: '//unknown_flags,source)
          if (unknown_count == 1) then
             message = "Unknown option '"//unknown_flags//"' provided"
          else

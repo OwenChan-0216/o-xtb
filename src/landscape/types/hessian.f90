@@ -77,6 +77,7 @@ module xtb_landscape_hessian
    use xtb_type_molecule, only : TMolecule
    use xtb_type_restart, only : TRestart
    use xtb_type_calculator, only : TCalculator
+   use xtb_gxtb_calculator, only : accepts_host_restart
    use xtb_type_data, only : scc_results
    use xtb_type_setvar, only : modhess_setvar
    use xtb_modelhessian_type, only : TModelHessian
@@ -429,7 +430,7 @@ subroutine numerical_hessian_compute(self, env, mol, chk, calc, hess, step, odlr
    real(wp) :: accuracy, egap, energy_plus, energy_minus
    real(wp) :: sigma(3, 3)
    integer :: icol, n
-   logical :: failed
+   logical :: failed, restart
    character(len=160) :: buffer
 
    final_err = 0.0_wp
@@ -461,6 +462,7 @@ subroutine numerical_hessian_compute(self, env, mol, chk, calc, hess, step, odlr
    allocate(g_plus(3, n), g_minus(3, n))
    x0 = mol%xyz
    call wfn_ref%copy(chk)
+   restart = accepts_host_restart(calc)
    accuracy = calc%accuracy
    calc%accuracy = self%sccacc
    egap = 0.0_wp
@@ -537,14 +539,14 @@ contains
       nlog = env%nLog
       mol%xyz = xyz_plus
       call chk%copy(wfn_ref)
-      call calc%singlepoint(env, mol, chk, displacement_printlevel, .true., &
+      call calc%singlepoint(env, mol, chk, displacement_printlevel, restart, &
          & energy_plus, g_plus, sigma, egap, results)
       self%n_eval = self%n_eval + 1
       if (landscape_log_failed(env, nlog)) return
 
       mol%xyz = xyz_minus
       call chk%copy(wfn_ref)
-      call calc%singlepoint(env, mol, chk, displacement_printlevel, .true., &
+      call calc%singlepoint(env, mol, chk, displacement_printlevel, restart, &
          & energy_minus, g_minus, sigma, egap, results)
       self%n_eval = self%n_eval + 1
       if (landscape_log_failed(env, nlog)) return

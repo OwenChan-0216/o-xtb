@@ -76,6 +76,7 @@ module xtb_landscape_engine
    use xtb_type_restart, only : TRestart
    use xtb_type_calculator, only : TCalculator
    use xtb_xtb_calculator, only : TxTBCalculator
+   use xtb_gxtb_calculator, only : TGxTBCalculator, accepts_host_restart
    use xtb_type_data, only : scc_results
    use xtb_single, only : singlepoint
    use xtb_landscape_settings, only : landscape_engine_control, &
@@ -172,6 +173,9 @@ module xtb_landscape_engine
       real(wp) :: cache_etemp = 0.0_wp
       !> SCC accuracy of the cached evaluation
       real(wp) :: cache_acc = 0.0_wp
+      !> The same nuclei can have different electronic states.
+      real(wp) :: cache_charge = 0.0_wp
+      integer :: cache_spin = 0
       !> Cached energy (hartree)
       real(wp) :: cache_energy = 0.0_wp
       !> Cached gradient (hartree/bohr)
@@ -316,7 +320,7 @@ end subroutine engine_set_calculator
 !> `landscape_engine_control%etemp` would be silently ignored (measured in
 !> `docs/_landscape-recon/21-m3-validation-experiments.md`, F1).
 !>
-!> Only `TxTBCalculator` carries an electronic temperature; the other
+!> Native xTB and g-xTB carry an electronic temperature; the other
 !> calculators (GFN-FF, external codes) have no such field and keep their own
 !> settings untouched.  The value is verified from the outside by
 !> `engine_report`, which prints it next to the SCC accuracy.
@@ -325,6 +329,8 @@ subroutine push_calculator_etemp(self)
    class(landscape_engine), intent(inout) :: self
 
    select type (calc => self%calc)
+   type is (TGxTBCalculator)
+      calc%options%temperature = self%ctrl%etemp
    type is (TxTBCalculator)
       calc%etemp = self%ctrl%etemp
    end select
@@ -500,10 +506,17 @@ subroutine engine_energy_gradient(self, env, mol, chk, energy, gradient, fail)
    real(wp), allocatable :: x(:), gflat(:)
    real(wp) :: egap
    integer :: nlog
-   logical :: hit, scf_fail
+   logical :: hit, scf_fail, restart
 
    fail = .false.
 
+   if (allocated(self%calc)) then
+      if (.not.accepts_host_restart(self%calc).and.self%ctrl%restart_mode/=p_landscape_restart_off) then
+         call env%error('g-xTB supports only cold SCF (restart off)',source)
+         fail=.true.
+         return
+      end if
+   end if
    hit = self%cache_valid
    if (hit) then
       hit = allocated(self%cache_xyz) .and. allocated(self%cache_gradient)
@@ -518,6 +531,7 @@ subroutine engine_energy_gradient(self, env, mol, chk, energy, gradient, fail)
    end if
    if (hit) hit = self%cache_etemp == self%ctrl%etemp
    if (hit) hit = self%cache_acc == self%ctrl%acc
+   if (hit) hit = self%cache_charge == mol%chrg.and.self%cache_spin == mol%uhf
 
    if (hit) then
       energy = self%cache_energy
@@ -544,8 +558,9 @@ subroutine engine_energy_gradient(self, env, mol, chk, energy, gradient, fail)
       ! break the bitwise reproducibility of the `off` policy.
       egap = 0.0_wp
       nlog = env%nLog
+      restart = accepts_host_restart(self%calc)
       call singlepoint(env, mol, chk, self%calc, egap, self%ctrl%etemp, &
-         & self%ctrl%maxiter, self%ctrl%printlevel, .true., self%ctrl%lgrad, &
+         & self%ctrl%maxiter, self%ctrl%printlevel, restart, self%ctrl%lgrad, &
          & self%ctrl%acc, energy, gradient, self%cache_sigma, self%cache_results)
       self%cache_hlgap = egap
       if (landscape_log_failed(env, nlog)) then
@@ -592,6 +607,8 @@ subroutine engine_energy_gradient(self, env, mol, chk, energy, gradient, fail)
    allocate(self%cache_at(mol%n), source=mol%at)
    self%cache_etemp = self%ctrl%etemp
    self%cache_acc = self%ctrl%acc
+   self%cache_charge = mol%chrg
+   self%cache_spin = mol%uhf
    if (allocated(self%current_xyz)) deallocate(self%current_xyz)
    allocate(self%current_xyz(3, mol%n), source=mol%xyz)
    self%cache_energy = energy
@@ -675,6 +692,11 @@ subroutine engine_hessian(self, env, mol, chk, hess, fail, step, final_err)
          return
       end if
    else if (allocated(self%calc)) then
+      if (.not.accepts_host_restart(self%calc).and.self%ctrl%restart_mode/=p_landscape_restart_off) then
+         call env%error('g-xTB supports only cold SCF (restart off)',source)
+         fail=.true.
+         return
+      end if
       if (.not. allocated(self%hp)) then
          call env%error("landscape engine has no Hessian provider attached", source)
          fail = .true.
@@ -809,6 +831,8 @@ function engine_effective_etemp(self) result(etemp)
    etemp = self%ctrl%etemp
    if (allocated(self%calc)) then
       select type (calc => self%calc)
+      type is (TGxTBCalculator)
+         etemp = calc%options%temperature
       type is (TxTBCalculator)
          etemp = calc%etemp
       end select

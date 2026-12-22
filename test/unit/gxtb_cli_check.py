@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
     cases = {c['name']: c for c in CASES}
     setup(work,cases['water'])
-    for bad in ('--gfn 0','--gfn2','--gfnff','--tblite','--alpb water','--opt','--hess','--lopt',
+    for bad in ('--gfn 0','--gfn2','--gfnff','--tblite','--alpb water','--md','--opt --method ancopt','--ohess --method fire',
                 '--lopt-restart pin','--lopt-restart warm','--restart','--json','--molden','--gxtb',
                 '--uhf 1','--uhf -1','--chrg 0:1','--chrg 0 -c 1','--acc nan','--etemp -1',
                 '--chrg 0,1','--acc 1,2','--etemp /'):

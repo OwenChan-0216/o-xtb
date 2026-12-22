@@ -228,6 +228,8 @@ module xtb_setparam
 
    type :: TSet
    integer  :: gfn_method = -1
+   !> Independent molecular g-xTB backend, not a GFN method number.
+   logical :: gxtb = .false.
    integer  :: maxscciter = 250
    real(wp) :: acc = 1.0_wp
    logical  :: acc_set = .false.

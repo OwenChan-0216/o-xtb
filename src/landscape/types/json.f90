@@ -493,7 +493,11 @@ subroutine landscape_json_add_core(self, mol, energy, input_file)
    self%provenance%oxtb_version = oxtb_version
    self%provenance%engine_version = engine_version
    self%provenance%commit = commit_from_version(version)
-   self%provenance%method = gfn_method_name(set%gfn_method)
+   if (set%gxtb) then
+      self%provenance%method = 'g-xTB 2.0.1'
+   else
+      self%provenance%method = gfn_method_name(set%gfn_method)
+   end if
    self%provenance%charge = nint(mol%chrg)
    self%provenance%spin = mol%uhf
    if (allocated(input_file)) then
