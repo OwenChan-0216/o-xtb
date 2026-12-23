@@ -166,6 +166,17 @@ def reaction(root):
 
 
 def guards(root):
+    # Check the default and alternative calculators independently of --gxtb.
+    for method, name in [('0','GFN0-xTB'), ('1','GFN1-xTB'), ('2','GFN2-xTB'), ('ff','GFN-FF')]:
+        work = root/method
+        work.mkdir()
+        (work/'water.xyz').write_text(WATER)
+        subprocess.run([EXE,'water.xyz','--gfn',method,'--sp','--ljson','--norestart'],
+                       cwd=work, check=True, capture_output=True, timeout=45,
+                       env=dict(os.environ, HOME=str(work), XTBPATH=str(work),
+                                OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1'))
+        doc = json.loads((work/'landscape_sp.json').read_text())
+        require(doc['provenance']['method']==name, doc['provenance'])
     job(root,'high',FRH,'--lvib','vib')
     job(root,'high_model',FRH,'--lvib --lvib-hessian model','vib','D2 model Hessian')
     for task,flag in [('opt','lopt'),('scan','lscan'),('ts','lts'),('irc','lirc'),('vib','lvib')]:

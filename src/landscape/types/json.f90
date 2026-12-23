@@ -86,7 +86,7 @@ module xtb_landscape_json
    use xtb_type_molecule, only : TMolecule
    use xtb_mctc_version, only : version, engine_version, oxtb_version
    use xtb_setmod, only : p_gfn_method_ff
-   use xtb_setparam, only : get_namespace, set
+   use xtb_setparam, only : get_namespace, set, p_ext_gfnff
    use xtb_landscape_results, only : landscape_result, &
       & landscape_convergence_report
    implicit none(type, external)
@@ -495,6 +495,9 @@ subroutine landscape_json_add_core(self, mol, energy, input_file)
    self%provenance%commit = commit_from_version(version)
    if (set%gxtb) then
       self%provenance%method = 'g-xTB 2.0.1'
+   else if (set%mode_extrun == p_ext_gfnff) then
+      ! The force-field driver can retain the default GFN level in set.
+      self%provenance%method = gfn_method_name(p_gfn_method_ff)
    else
       self%provenance%method = gfn_method_name(set%gfn_method)
    end if
