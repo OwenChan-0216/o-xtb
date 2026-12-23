@@ -32,11 +32,14 @@ adds is the standard machinery — P-RFO/B-PRFO/dimer for saddle searches,
 NEB/CI-NEB/AutoNEB/string/GSM for bands, and GS/HPC/LQA/EulerPC for IRC — each
 with the same convergence criteria and machine-readable output as the rest of
 the suite.  The native minimiser stays available as `--method ancopt`.  Every
-suite task is built on the same xTB calculator (`class(TCalculator)`) and reuses
-its energy, gradient and numerical Hessian, so the underlying GFN methods and
-parameters are unchanged.
+suite task uses the `TCalculator` interface. GFN2-xTB remains the default.
 
-Product version `0.5.7`, engine xTB `6.8.0`.
+**New in 0.6.0: native g-xTB 2.0.1.** Use `--gxtb` instead of `--gfn` for
+isolated molecules (H–Lr). The Fortran implementation provides analytic
+gradients and numerical Hessians without a Rust runtime or a separate g-xTB
+installation. See the [implementation and validation notes](src/gxtb/README.md).
+
+Product version `0.6.0`, engine xTB `6.8.0`.
 
 Names: the command and the project are `oxtb` / `o-xtb`, but output file names
 keep their historical xTB spellings (`xtbopt.xyz`, `xtbscan.log`,
@@ -130,7 +133,7 @@ What a Windows build does differently:
   library, so there is no C API and no `liboxtb.dll` (upstream's Windows build
   has the same limitation).
 - No parameter files are needed: GFN1-xTB, GFN2-xTB, GFN-FF and, since 0.3.0,
-  GFN0-xTB are compiled into the binary.
+  GFN0-xTB are compiled into the binary, as are the g-xTB 2.0.1 parameters.
 - The console: the program sets its own console output code page to UTF-8 at
   startup, so a Chinese-locale console shows `·`, `²`, `Δ` and `⁻¹` correctly
   without `chcp`; redirected output is not translated and keeps the raw UTF-8
@@ -225,7 +228,9 @@ oxtb water.xyz --gxtb --ohess tight --ljson
 This method uses a cold SCF at 0 K by default. It supports the molecular
 landscape tasks, including scans, saddle searches and IRC. Hessians use
 gradient differences; IR and Raman intensities are not computed. No
-solvation, periodic systems or electronic restarts. See `oxtb --help --gxtb`.
+solvation, periodic systems or electronic restarts. Use `--ljson`, not `--json`.
+Check that nearby geometries follow the same electronic state before interpreting
+frequencies or paths. See `oxtb --help --gxtb`.
 
 A single point (`--sp`, GFN2-xTB):
 

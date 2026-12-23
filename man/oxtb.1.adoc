@@ -8,7 +8,7 @@ NAME
 ----
 
 oxtb - performs semiempirical quantummechanical calculations
-      (o-xtb 0.5.7, implementing the xTB 6.8.0 Hamiltonian and the
+      (o-xtb 0.6.0, implementing the xTB 6.8.0 Hamiltonian and the
       `xcontrol(7)` input of xTB 6.0 and newer)
 
 SYNOPSIS
@@ -82,7 +82,7 @@ OPTIONS
     (doublet) for odd electron number)
 
 *--gxtb*::
-    Select native g-xTB 2.0.1 instead of GFN for an isolated molecule.
+    Select native g-xTB 2.0.1 instead of GFN for an isolated molecule (H through Lr).
     Supports *--sp* (default), *--grad* with analytic Cartesian derivatives,
     *--hess* and the landscape tasks *--opt*, *--ohess*, *--lopt*, *--lscan*,
     *--lts*, *--lirc* and *--lvib*. Use a landscape optimizer, not ANCopt.
@@ -1193,10 +1193,9 @@ relocated install keeps working without any environment variable. That
 directory is prepended to the deprecated `XTBHOME` fallback, and `XTBHOME`
 itself falls back to `HOME`, so the full precedence is explicit `XTBPATH`,
 `XTBHOME` with the executable-relative directory in front, then `HOME`.
-Every method except the first still needs on-disk parameter files, which
-only `--gfn 0` (GFN0-xTB) requires at run time - every other Hamiltonian
-carries its parameters in the binary - so `--gfn 0` works from any directory
-of an installed tree with `XTBPATH` unset.
+GFN0-xTB, GFN1-xTB, GFN2-xTB and GFN-FF have built-in parameters, so
+standard calculations work without external parameter files. The native
+g-xTB 2.0.1 calculator uses its own compiled tables and ignores `.xtbrc`.
 
 Since the `XTBHOME` variable is deprecated with version 6.0 and newer
 `oxtb(1)` will issue a warning if `XTBHOME` is not part of the `XTBPATH`

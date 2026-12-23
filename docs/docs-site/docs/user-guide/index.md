@@ -14,8 +14,9 @@ and writes its own output files; the method inside a family is selected by a
 
 Common to every family:
 
-* the engine is GFN2-xTB by default (`--gfn 2`); `--gfn 0/1/ff` are the other
-  methods;
+* GFN2-xTB is the default (`--gfn 2`). Select another GFN method with
+  `--gfn 0/1/ff`, or use [g-xTB 2.0.1](../getting-started.md#g-xtb) with
+  `--gxtb` instead of `--gfn` for isolated molecules;
 * `--ljson` writes a structured `landscape_<TASK>.json` document for every task
   (see [JSON output](../reference/ljson.md));
 * the convergence level and the step budget are chosen with the family's

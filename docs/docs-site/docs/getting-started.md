@@ -75,7 +75,7 @@ What a Windows build does differently:
   library, so the build has no C API and no `liboxtb.dll`; upstream's Windows
   build has the same limitation.
 - No parameter files are needed: GFN1-xTB, GFN2-xTB, GFN-FF and, since 0.3.0,
-  GFN0-xTB are compiled into the binary.
+  GFN0-xTB are compiled into the binary, as are the g-xTB 2.0.1 parameters.
 - The program sets its own console output code page to UTF-8 at startup, so a
   Chinese-locale console shows `·`, `²`, `Δ` and `⁻¹` correctly without `chcp`.
   Redirected output is not translated and keeps the raw UTF-8 bytes, and the
@@ -163,6 +163,29 @@ O  0.0000000  0.0000000  0.0000000
 H  0.0000000  0.0000000  0.9600000
 H  0.9300000  0.0000000 -0.2400000
 ```
+
+### g-xTB
+
+Use `--gxtb` **instead of** `--gfn` for isolated molecules with elements
+H–Lr. The native Fortran backend needs no Rust runtime or separate g-xTB
+installation. Run these examples in separate directories:
+
+```bash
+oxtb water.xyz --gxtb --grad --ljson
+oxtb water.xyz --gxtb --ohess tight --ljson
+```
+
+The second command optimizes the structure and then computes frequencies.
+Check `provenance.method` in both `landscape_opt.json` and `landscape_vib.json`:
+it should read `g-xTB 2.0.1`. Use `--ljson`, not `--json`.
+
+The default electronic temperature is 0 K. Each SCF starts cold; check for
+changes of electronic state along scans, paths and Hessian displacements.
+Hessians use differences of analytic gradients. Zero IR and Raman intensities
+are placeholders. Periodic systems, solvation, electronic restarts and native
+optimizers such as ANCopt are unsupported. See `oxtb --help --gxtb`.
+
+### GFN methods
 
 A GFN2-xTB single point:
 

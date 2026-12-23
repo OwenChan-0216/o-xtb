@@ -12,7 +12,7 @@
 .SH "NAME"
 .sp
 oxtb \- performs semiempirical quantummechanical calculations
-(o\-xtb 0.5.7, implementing the xTB 6.8.0 Hamiltonian and the
+(o\-xtb 0.6.0, implementing the xTB 6.8.0 Hamiltonian and the
 \f(CRxcontrol(7)\fP input of xTB 6.0 and newer)
 .SH "SYNOPSIS"
 .sp
@@ -92,7 +92,7 @@ specify number of unpaired electrons as \fIINT\fP, overrides \f(CR.UHF\fP file a
 .sp
 \fB\-\-gxtb\fP
 .RS 4
-Select native g\-xTB 2.0.1 instead of GFN for an isolated molecule.
+Select native g\-xTB 2.0.1 instead of GFN for an isolated molecule (H through Lr).
 Supports \fB\-\-sp\fP (default), \fB\-\-grad\fP with analytic Cartesian derivatives,
 \fB\-\-hess\fP and the landscape tasks \fB\-\-opt\fP, \fB\-\-ohess\fP, \fB\-\-lopt\fP, \fB\-\-lscan\fP,
 \fB\-\-lts\fP, \fB\-\-lirc\fP and \fB\-\-lvib\fP. Use a landscape optimizer, not ANCopt.
@@ -1637,10 +1637,9 @@ relocated install keeps working without any environment variable. That
 directory is prepended to the deprecated \f(CRXTBHOME\fP fallback, and \f(CRXTBHOME\fP
 itself falls back to \f(CRHOME\fP, so the full precedence is explicit \f(CRXTBPATH\fP,
 \f(CRXTBHOME\fP with the executable\-relative directory in front, then \f(CRHOME\fP.
-Every method except the first still needs on\-disk parameter files, which
-only \f(CR\-\-gfn 0\fP (GFN0\-xTB) requires at run time \- every other Hamiltonian
-carries its parameters in the binary \- so \f(CR\-\-gfn 0\fP works from any directory
-of an installed tree with \f(CRXTBPATH\fP unset.
+GFN0\-xTB, GFN1\-xTB, GFN2\-xTB and GFN\-FF have built\-in parameters, so
+standard calculations work without external parameter files. The native
+g\-xTB 2.0.1 calculator uses its own compiled tables and ignores \f(CR.xtbrc\fP.
 .sp
 Since the \f(CRXTBHOME\fP variable is deprecated with version 6.0 and newer
 \f(CRoxtb(1)\fP will issue a warning if \f(CRXTBHOME\fP is not part of the \f(CRXTBPATH\fP

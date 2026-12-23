@@ -1,9 +1,10 @@
 # o-xtb
 
 **o-xtb** is a fork of [xTB 6.8.0](https://github.com/grimme-lab/xtb) that adds a
-complete **potential energy surface (PES) task suite** on top of the GFN2-xTB
-semiempirical engine.  The xTB engine itself is unchanged; the suite is an
-additional layer of tasks written in Fortran under `src/landscape/`.
+**potential energy surface (PES) task suite**. GFN2-xTB remains the default.
+Version 0.6.0 adds [native g-xTB 2.0.1](getting-started.md#g-xtb) for isolated
+molecules, from single points and analytic gradients to reaction paths and
+vibrational analysis.
 
 The command is called `oxtb`; the shared library is `liboxtb.*`.  The xTB
 module and symbol names, the `param_*.txt` data files, the environment variable
@@ -14,13 +15,13 @@ deliberately **not** renamed.
 
 | Number | Meaning |
 |---|---|
-| **o-xtb 0.5.7** | the product version of this fork |
+| **o-xtb 0.6.0** | the product version of this fork |
 | **xTB 6.8.0** | the engine version this fork tracks |
 
 Both are printed by the startup banner:
 
 ```text
- * OxTB version 0.5.7 *
+ * OxTB version 0.6.0 *
  * xTB version 6.8.0 *
 ```
 

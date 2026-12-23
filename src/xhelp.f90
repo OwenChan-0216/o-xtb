@@ -1067,11 +1067,12 @@ subroutine help(iunit, topic, status, values_only)
       [character(len=160) :: &
       "    use g-xTB 2.0.1 for --sp (default), --grad, --hess, --opt, --ohess,", &
       "    --lopt, --lscan, --lts, --lirc or --lvib. Use landscape optimizers only.", &
-      "    Isolated molecules; default --etemp 0 K and automatic spin parity.", &
+      "    Isolated molecules (H through Lr); default --etemp 0 K and automatic", &
+      "    spin parity. Select this instead of --gfn. Use --ljson, not --json.", &
       "    Use --uhf for unpaired electrons. Each SCF starts cold (restart off).", &
       "    Hessians use gradient differences; no IR or Raman intensities.", &
       "    No xtbrestart, solvation, other Hamiltonians or property requests.", &
-      "    Use --ljson for results. Only $fix atoms: and $scc maxiterations=", &
+      "    Check for SCF root changes. Only $fix atoms: and $scc maxiterations=", &
       "    are supported in a separate --input file; .xtbrc is not applied."])
    call add("--gfn INT", "hamiltonian", &
       "GFN level: 0, 1, 2 or ff", &
