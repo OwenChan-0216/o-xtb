@@ -500,7 +500,14 @@ jobs:
          - name: Render the release notes
            run: |
             set -euo pipefail
-            cat > notes.md <<EOF
+            # Keep version-specific Markdown literal, including shell examples.
+            highlights=".github/release-notes/v${VERSION}.md"
+            : > notes.md
+            if [ -s "$highlights" ]; then
+              cat "$highlights" >> notes.md
+              printf '\n---\n\n' >> notes.md
+            fi
+            cat >> notes.md <<EOF
             o-xtb ${VERSION} - a modified xTB 6.8.0 engine
 
             This is **o-xtb**, a modified xTB **6.8.0** (the GFN0-xTB, GFN1-xTB,
