@@ -101,3 +101,15 @@ with tempfile.TemporaryDirectory() as tmp:
     cold = json.loads((work/'landscape_sp.json').read_text())
     if hot['values']['etemp']!=5000 or not abs(hot['energy']-cold['energy'])>1e-5:
         raise ValueError('electronic temperature ignored')
+
+    # Isolated alkalis: rounded spin count one, fractional reference count
+    # just below one. Official 2.0.1, --grad --uhf 1 --acc .0001, 0 K.
+    for atom, energy in [('Li', -7.471859903404), ('Na', -162.257768101806),
+                         ('K', -599.883379063364), ('Rb', -24.029012575960),
+                         ('Cs', -20.063233597274), ('Fr', -19.065554332228)]:
+        (work/'input.xyz').write_text(f'1\n\n{atom} 0 0 0\n')
+        invoke(work,'--gxtb','--grad','--ljson','--acc','.0001')
+        doc = json.loads((work/'landscape_grad.json').read_text())
+        if doc['provenance']['spin'] != 1 or not abs(doc['energy']-energy) < 1e-8:
+            raise ValueError((atom,doc))
+        invoke(work,'--gxtb','--uhf','3',fail=True)

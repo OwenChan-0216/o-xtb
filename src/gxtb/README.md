@@ -24,6 +24,22 @@ beyond Rn. Cold starts do not guarantee following the same electronic root
 across geometries: inspect step and SCF sensitivity before interpreting
 soft modes or near-degenerate electronic states.
 
+### Electronic-state limits in 0.6.0
+
+An isolated-atom comparison at 0 K (neutral, minimum parity spin, accuracy
+1 and 0.0001) found different energies or SCF convergence between builds
+for Pm, Eu, Tb, Dy, Ho, Er, Tm, Pa, Pu, Cm, Cf, Es and Fm. Changing only
+the OpenBLAS kernel also changed the outcome for each of these atoms.
+Element coverage is not a guarantee of the same SCF root. Specify the spin
+of the intended state; do not interpret cross-root energy differences as
+chemical barriers. No temperature or spin change is made on failure.
+
+For fully polarized alkali atoms, the reference population is slightly
+below one. Spin validity uses the rounded electron count, while the Aufbau
+step retains the signed fractional remainder of the minority channel, as
+in axtb's `base/src/occupations.rs`. The CLI regression checks Li through
+Fr against the 2.0.1 reference and rejects excess spin.
+
 The `gxtb-pes` tests reproduce water optimization, bidirectional and grid
 scans, NH3 inversion via P-RFO and CI-NEB, and a two-ended GS IRC. They
 compare Cartesian Hessians, frequencies and mode directions at the water

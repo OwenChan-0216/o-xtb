@@ -134,7 +134,10 @@ subroutine fill(env,nel,kt,eps,occ,ts)
    integer :: h,n,i,it
    real(wp) :: rem,mu,x,total,der,diff
    n=size(eps)
-   h=floor(nel)
+   ! A fully polarized atom can have a slightly negative minority target
+   ! from fractional reference populations. Match the reference Aufbau
+   ! rule: no filled orbitals and the signed remainder in orbital one.
+   h=max(0,floor(nel))
    rem=nel-h
    occ=0.0_wp
    occ(:h)=1.0_wp
@@ -238,7 +241,7 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res)
    uhf=opts%uhf
    if (uhf==-1) uhf=mod(nint(nel),2)
    target=[nel+uhf,nel-uhf]/2
-   if (mod(nint(nel)-uhf,2)/=0.or.target(1)>n.or.target(2)<0.0_wp) then
+   if (mod(nint(nel)-uhf,2)/=0.or.target(1)>n.or.uhf>nint(nel)) then
       call env%error('Incompatible g-xTB spin and electron count','run_gxtb_scf')
       return
    end if
