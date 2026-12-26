@@ -43,6 +43,7 @@ module xtb_landscape_optimize
       & p_landscape_opt_sd, p_landscape_opt_cg, p_landscape_opt_lbfgs, &
       & p_landscape_opt_bfgs, p_landscape_opt_diis, p_landscape_opt_rfo, &
       & landscape_opt_algorithm_name, landscape_convergence_measures, &
+      & landscape_optimizer_lookup, landscape_optimizer_record, p_landscape_optimizer_suite, &
       & landscape_lowercase, landscape_real_is_finite
    use xtb_landscape_results, only : landscape_result, landscape_step, &
       & landscape_result_add_step, landscape_result_trim, landscape_report_add, &
@@ -112,6 +113,7 @@ subroutine landscape_optimize_model(env, objective, settings, x0, result, &
    logical :: fallback, fallback_step, constrained
    integer :: istep, nstagnate, nreject, n_evals, ls_evals, ndim, nframes
    integer :: method
+   type(landscape_optimizer_record) :: optimizer
 
    if (size(x0) == 0) return
    call reset_result(result)
@@ -180,7 +182,8 @@ subroutine landscape_optimize_model(env, objective, settings, x0, result, &
    ! maximum displacement.
    trust = min(settings%trust_radius, settings%max_displ)
    trust_hi = min(settings%trust_max, settings%max_displ)
-   use_trust = settings%algorithm == p_landscape_opt_rfo
+   optimizer = landscape_optimizer_lookup(p_landscape_optimizer_suite, settings%algorithm)
+   use_trust = optimizer%step == 'trust-region'
    if (use_trust) then
       allocate(hmat(ndim, ndim), hnew(ndim, ndim), source=0.0_wp)
       call objective%hessian(x, hmat, fail)
@@ -192,7 +195,7 @@ subroutine landscape_optimize_model(env, objective, settings, x0, result, &
          call env%warning("initial Hessian unavailable, using hlow*I", source)
       end if
       hmat = 0.5_wp*(hmat + transpose(hmat))
-   else if (settings%algorithm == p_landscape_opt_bfgs) then
+   else if (optimizer%id == p_landscape_opt_bfgs) then
       call new_landscape_bfgs(bfgs, ndim, settings%hessian_update, settings%hlow)
       ! The model Hessian (`hessian_source = 'model'`) is a cheap initial guess
       ! and seeds the quasi-Newton approximation (PLAN section 5.2, D3).  The
@@ -211,12 +214,12 @@ subroutine landscape_optimize_model(env, objective, settings, x0, result, &
          end if
          deallocate(hinit)
       end if
-   else if (settings%algorithm == p_landscape_opt_cg) then
+   else if (optimizer%id == p_landscape_opt_cg) then
       call new_landscape_cg(cg, ndim)
-   else if (settings%algorithm == p_landscape_opt_lbfgs) then
+   else if (optimizer%id == p_landscape_opt_lbfgs) then
       call new_landscape_lbfgs(lbfgs, ndim, settings%lbfgs_memory, &
          & curvature=settings%curvature)
-   else if (settings%algorithm == p_landscape_opt_diis) then
+   else if (optimizer%id == p_landscape_opt_diis) then
       call new_landscape_diis(diis, ndim, settings%diis_memory, &
          & settings%diis_regularization, settings%diis_min_snapshots)
       call diis%push(x, g)
@@ -240,10 +243,10 @@ subroutine landscape_optimize_model(env, objective, settings, x0, result, &
       ! had to be replaced or completed by steepest descent.  Both are exposed
       ! through the result so that a silent degradation of a quasi-Newton run
       ! to SD can be detected (PLAN section 5.4).
-      method = settings%algorithm
+      method = optimizer%id
       fallback_step = .false.
 
-      select case (settings%algorithm)
+      select case (optimizer%id)
       case (p_landscape_opt_sd)
          call landscape_sd_direction(g, d)
       case (p_landscape_opt_cg)
@@ -343,10 +346,10 @@ subroutine landscape_optimize_model(env, objective, settings, x0, result, &
          de = 0.0_wp
          ! no progress along the search direction: the stored correction pair
          ! of the conjugate gradient is no longer valid
-         if (settings%algorithm == p_landscape_opt_cg) call cg%reset()
+         if (optimizer%id == p_landscape_opt_cg) call cg%reset()
       else
          de = e_trial - energy
-         select case (settings%algorithm)
+         select case (optimizer%id)
          case (p_landscape_opt_cg)
             ! after a steepest descent fallback the accepted step was not taken
             ! along `d`, so the pair is dropped instead of being stored
@@ -365,7 +368,7 @@ subroutine landscape_optimize_model(env, objective, settings, x0, result, &
          x = x + step
          energy = e_trial
          g = g_trial
-         if (settings%algorithm == p_landscape_opt_diis) then
+         if (optimizer%id == p_landscape_opt_diis) then
             if (settings%diis_store_every <= 1 .or. &
                   & mod(istep, settings%diis_store_every) == 0) then
                call diis%push(x, g)

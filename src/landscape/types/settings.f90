@@ -37,6 +37,7 @@ module xtb_landscape_settings
       & ieee_is_finite, ieee_is_nan
    use xtb_mctc_accuracy, only : wp
    use xtb_mctc_convert, only : aatoau
+   use xtb_setparam, only : p_engine_rf, p_engine_lbfgs, p_engine_inertial, p_engine_pbc_lbfgs
    use xtb_type_environment, only : TEnvironment
    implicit none(type, external)
    private
@@ -55,6 +56,9 @@ module xtb_landscape_settings
    public :: p_landscape_hess_update_powell
    public :: p_landscape_restart_off, p_landscape_restart_pin, p_landscape_restart_warm
    public :: landscape_opt_algorithm_name, landscape_opt_algorithm_from_name
+   public :: landscape_optimizer_lookup, landscape_optimizer_record
+   public :: landscape_optimizer_id_from_name
+   public :: p_landscape_optimizer_suite, p_landscape_optimizer_native
    public :: landscape_hessian_update_name
    public :: landscape_restart_name, landscape_conv_level_known
    public :: landscape_convergence_measures, landscape_log_failed
@@ -82,6 +86,24 @@ module xtb_landscape_settings
    public :: landscape_conv_level_count, landscape_conv_level_names
    public :: landscape_conv_level_index
 
+   !> The same numeric ID can name different algorithms in the two families.
+   integer, parameter :: p_landscape_optimizer_suite = 1
+   integer, parameter :: p_landscape_optimizer_native = 2
+
+   !> Registered optimizer metadata and explicitly supported strategy boundaries.
+   type :: landscape_optimizer_record
+      integer :: id = 0
+      integer :: family = 0
+      character(len=16) :: name = 'unknown'
+      character(len=16) :: alias = ''
+      character(len=16) :: coordinates = ''
+      character(len=16) :: preconditioner = ''
+      character(len=16) :: direction = ''
+      character(len=16) :: step = ''
+      character(len=16) :: constraints = ''
+      character(len=16) :: stopping = ''
+   end type landscape_optimizer_record
+
    !> Minimisation algorithm identifiers (`landscape_opt_settings%algorithm`)
    integer, parameter :: p_landscape_opt_sd = 1
    integer, parameter :: p_landscape_opt_lbfgs = 2
@@ -89,6 +111,31 @@ module xtb_landscape_settings
    integer, parameter :: p_landscape_opt_diis = 4
    integer, parameter :: p_landscape_opt_rfo = 5
    integer, parameter :: p_landscape_opt_cg = 6
+
+   ! Key: (family, existing engine ID). Do not renumber the external settings.
+   ! Strategies describe the default implementation; step limits, Hessian source,
+   ! line search and convergence thresholds remain per-run settings.
+   type(landscape_optimizer_record), parameter :: optimizers(*) = [ &
+      landscape_optimizer_record(p_landscape_opt_sd, p_landscape_optimizer_suite, 'sd', '', &
+         'cartesian', 'none', 'gradient', 'line-search', 'projected', 'suite'), &
+      landscape_optimizer_record(p_landscape_opt_cg, p_landscape_optimizer_suite, 'cg', '', &
+         'cartesian', 'none', 'conjugate', 'line-search', 'projected', 'suite'), &
+      landscape_optimizer_record(p_landscape_opt_lbfgs, p_landscape_optimizer_suite, 'lbfgs', '', &
+         'cartesian', 'history', 'lbfgs', 'line-search', 'projected', 'suite'), &
+      landscape_optimizer_record(p_landscape_opt_bfgs, p_landscape_optimizer_suite, 'bfgs', '', &
+         'cartesian', 'hessian', 'bfgs', 'line-search', 'projected', 'suite'), &
+      landscape_optimizer_record(p_landscape_opt_diis, p_landscape_optimizer_suite, 'diis', '', &
+         'cartesian', 'history', 'diis', 'line-search', 'projected', 'suite'), &
+      landscape_optimizer_record(p_landscape_opt_rfo, p_landscape_optimizer_suite, 'rfo', '', &
+         'cartesian', 'hessian', 'rfo', 'trust-region', 'projected', 'suite'), &
+      landscape_optimizer_record(p_engine_rf, p_landscape_optimizer_native, 'ancopt', 'rf', &
+         'anc', 'model-or-file', 'rf', 'anc-cycle', 'native', 'ancopt'), &
+      landscape_optimizer_record(p_engine_lbfgs, p_landscape_optimizer_native, 'lancopt', 'l-ancopt', &
+         'anc', 'native', 'lbfgs', 'native', 'native', 'lancopt'), &
+      landscape_optimizer_record(p_engine_inertial, p_landscape_optimizer_native, 'fire', 'inertial', &
+         'cartesian', 'native', 'inertial', 'time-step', 'native', 'fire'), &
+      landscape_optimizer_record(p_engine_pbc_lbfgs, p_landscape_optimizer_native, 'pbc_lbfgs', '', &
+         'atoms-and-cell', 'native', 'lbfgs', 'native', 'native', 'pbc_lbfgs')]
 
    !> Hessian update formula identifiers (`landscape_opt_settings%hessian_update`)
    integer, parameter :: p_landscape_hess_update_none = 0
@@ -1309,30 +1356,46 @@ subroutine landscape_settings_level_step_budget(self, natoms)
 
 end subroutine landscape_settings_level_step_budget
 
-!> Human readable name of a minimisation algorithm identifier
+!> Resolve a family-local ID. Unknown IDs keep the empty record's defaults.
+pure function landscape_optimizer_lookup(family, id) result(record)
+   integer, intent(in) :: family, id
+   type(landscape_optimizer_record) :: record
+   integer :: i
+
+   record = landscape_optimizer_record()
+   do i = 1, size(optimizers)
+      if (optimizers(i)%family /= family .or. optimizers(i)%id /= id) cycle
+      record = optimizers(i)
+      return
+   end do
+end function landscape_optimizer_lookup
+
+!> Resolve an exact canonical name or alias within one family, or return zero.
+pure function landscape_optimizer_id_from_name(family, name) result(id)
+   integer, intent(in) :: family
+   character(len=*), intent(in) :: name
+   integer :: id, i
+   character(len=:), allocatable :: key
+
+   id = 0
+   key = landscape_lowercase(name)
+   if (len_trim(key) == 0) return
+   do i = 1, size(optimizers)
+      if (optimizers(i)%family /= family) cycle
+      if (key == optimizers(i)%name .or. key == optimizers(i)%alias) then
+         id = optimizers(i)%id
+         return
+      end if
+   end do
+end function landscape_optimizer_id_from_name
+
+!> Human readable name of a minimisation algorithm identifier.
 pure function landscape_opt_algorithm_name(algorithm) result(name)
-   !> Algorithm identifier
    integer, intent(in) :: algorithm
-   !> Lower case algorithm name
    character(len=:), allocatable :: name
-
-   select case (algorithm)
-   case (p_landscape_opt_sd)
-      name = 'sd'
-   case (p_landscape_opt_cg)
-      name = 'cg'
-   case (p_landscape_opt_lbfgs)
-      name = 'lbfgs'
-   case (p_landscape_opt_bfgs)
-      name = 'bfgs'
-   case (p_landscape_opt_diis)
-      name = 'diis'
-   case (p_landscape_opt_rfo)
-      name = 'rfo'
-   case default
-      name = 'unknown'
-   end select
-
+   type(landscape_optimizer_record) :: record
+   record = landscape_optimizer_lookup(p_landscape_optimizer_suite, algorithm)
+   name = trim(record%name)
 end function landscape_opt_algorithm_name
 
 !> Lower case copy of an enumeration name, without the trailing blanks.
@@ -1431,22 +1494,7 @@ function landscape_opt_algorithm_from_name(name) result(algorithm)
    !> Algorithm identifier, 0 for an unknown name
    integer :: algorithm
 
-   select case (landscape_lowercase(name))
-   case ('sd')
-      algorithm = p_landscape_opt_sd
-   case ('cg')
-      algorithm = p_landscape_opt_cg
-   case ('lbfgs')
-      algorithm = p_landscape_opt_lbfgs
-   case ('bfgs')
-      algorithm = p_landscape_opt_bfgs
-   case ('diis')
-      algorithm = p_landscape_opt_diis
-   case ('rfo')
-      algorithm = p_landscape_opt_rfo
-   case default
-      algorithm = 0
-   end select
+   algorithm = landscape_optimizer_id_from_name(p_landscape_optimizer_suite, name)
 
 end function landscape_opt_algorithm_from_name
 

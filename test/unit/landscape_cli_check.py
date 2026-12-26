@@ -99,6 +99,8 @@ mode mirrors one CMake test one-to-one:
                                          xtb/landscape-method-opt-reject
   nativeoptsym <exe> <input> <rundir>
                                      -> xtb/native-opt-lbfgs-symbols
+  optmethodrouting <exe> <input> <rundir>
+                                     -> xtb/landscape-opt-method-routing
   methodtable <exe> <input> <rundir> <hcn> <nh3> <nh3product>
                                      -> xtb/landscape-method-table (all 18
                                          suite names and the four `auto` runs)
@@ -4923,6 +4925,73 @@ def one(pattern, output, what):
     return float(found[0])
 
 
+def check_opt_method_routing(exe, inp, rundir):
+    """Pin the method grammar and real dispatch of the --opt family (B2).
+
+    Existing tests cover the suite method table, budget mapping and native
+    canonical names separately. This closes the cross-product gap: aliases and
+    case variants must reach their intended backend, and method names from a
+    different class must be rejected rather than accepted on the banner alone.
+    """
+    rundir = os.path.abspath(rundir)
+    shutil.rmtree(rundir, ignore_errors=True)
+
+    def invoke(label, task, method=None):
+        workdir = os.path.join(rundir, label)
+        args = ["--gfn", "2", task, "--ljson", "--norestart"]
+        if method is not None:
+            args += ["--method", method]
+        status, output = run(exe, inp, args, workdir)
+        return status, output, workdir
+
+    # The six landscape optimisers are checked by their task milestone and
+    # output document; the engine banner alone is not evidence of dispatch.
+    for engine in ("sd", "cg", "lbfgs", "bfgs", "diis", "rfo"):
+        status, output, workdir = invoke("suite-" + engine, "--opt", engine)
+        if status != 0 or "landscape: %s minimisation" % engine not in output:
+            fail("--opt --method %s did not execute its landscape optimiser" % engine,
+                 output)
+        if "ANC micro-cycles" in output:
+            fail("--opt --method %s also ran native ANCopt" % engine, output)
+        document = read_json(workdir, "landscape_opt.json")
+        if document.get("task") != "opt" or document.get("counters", {}).get("n_steps") is None:
+            fail("--opt --method %s did not write an executed opt result" % engine,
+                 output)
+
+    # Native names and aliases are case-insensitive and must run the native
+    # optimiser, not the similarly named suite engine (notably lbfgs/lancopt).
+    for label, method, token in (
+            ("rf-alias", "RF", "ANC micro-cycles"),
+            ("lancopt-alias", "L-ANCOPT", "L-ANC optimizer"),
+            ("fire-alias", "InErTiAl", "initial time step")):
+        status, output, workdir = invoke(label, "--opt", method)
+        if status != 0 or token not in output or "landscape: " in output:
+            fail("--opt --method %s did not reach native backend %s" %
+                 (method, token), output)
+        if not os.path.isfile(os.path.join(workdir, "landscape_opt.json")):
+            fail("native --opt --method %s did not write the run result" % method,
+                 output)
+
+    # Defaults and an explicit suite engine must also remain valid through the
+    # combined optimisation/frequency entry point.
+    for label, method, token in (("ohess-default", None, "landscape: lbfgs minimisation"),
+                                 ("ohess-method", "LBFGS", "landscape: lbfgs minimisation")):
+        status, output, workdir = invoke(label, "--ohess", method)
+        if status != 0 or token not in output or "ANC micro-cycles" in output:
+            fail("--ohess %s did not execute the suite minimisation" % label,
+                 output)
+        if not os.path.isfile(os.path.join(workdir, "vibspectrum")):
+            fail("--ohess %s did not complete its frequency stage" % label, output)
+
+    for label, task, method in (("reject-band-for-opt", "--opt", "neb"),
+                                ("reject-irc-for-ohess", "--ohess", "gs"),
+                                ("reject-native-for-lopt", "--lopt", "lancopt")):
+        status, output, _ = invoke(label, task, method)
+        if status == 0:
+            fail("%s --method %s crossed a method class" % (task, method), output)
+    print("opt method routing: six suite engines, native aliases/case, ohess and class refusals passed")
+
+
 def check_opt_alias_once(exe, inp, rundir):
     """`--opt` runs the landscape suite, exactly once.
 
@@ -7213,6 +7282,8 @@ def main():
         check_hessian_step_used(exe, inp, rundir, rest[0], rest[1], rest[2])
     elif mode == "lvibrestart":
         check_lvib_restart_warm(exe, inp, rundir)
+    elif mode == "optmethodrouting":
+        check_opt_method_routing(exe, inp, rundir)
     elif mode == "optalias":
         check_opt_alias_once(exe, inp, rundir)
     elif mode == "optnative":

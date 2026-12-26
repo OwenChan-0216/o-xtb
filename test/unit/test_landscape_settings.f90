@@ -431,8 +431,30 @@ end subroutine test_identifier_names
 subroutine test_algorithm_lookup(error)
    type(error_type), allocatable, intent(out) :: error
    integer :: algorithm
+   type(landscape_optimizer_record) :: entry
+   integer, parameter :: suite = p_landscape_optimizer_suite, native = p_landscape_optimizer_native
+
+   ! ID 1 is valid in both families. No unknown or empty spelling may alias it.
+   entry = landscape_optimizer_lookup(native, 1)
+   call check(error, trim(entry%name), 'ancopt')
+   if (allocated(error)) return
+   call check(error, landscape_optimizer_id_from_name(native, 'RF'), entry%id)
+   if (allocated(error)) return
+   call check(error, landscape_optimizer_id_from_name(native, 'lbfgs'), 0)
+   if (allocated(error)) return
+   call check(error, landscape_optimizer_id_from_name(suite, 'rf'), 0)
+   if (allocated(error)) return
+   call check(error, landscape_optimizer_id_from_name(suite, ''), 0)
+   if (allocated(error)) return
+   call check(error, landscape_optimizer_id_from_name(native, ''), 0)
+   if (allocated(error)) return
+   call check(error, landscape_opt_algorithm_name(101), 'unknown')
+   if (allocated(error)) return
 
    do algorithm = 1, p_landscape_opt_cg
+      entry = landscape_optimizer_lookup(suite, algorithm)
+      call check(error, entry%step == 'trust-region', algorithm == p_landscape_opt_rfo)
+      if (allocated(error)) return
       call check(error, landscape_opt_algorithm_from_name( &
          & landscape_opt_algorithm_name(algorithm)), algorithm)
       if (allocated(error)) return

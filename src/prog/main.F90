@@ -111,6 +111,8 @@ module xtb_prog_main
       & landscape_scan_settings, landscape_vib_settings, landscape_ts_settings, &
       & landscape_irc_settings, landscape_engine_control, &
       & landscape_opt_algorithm_from_name, landscape_conv_level_known, &
+      & landscape_optimizer_id_from_name, landscape_optimizer_lookup, &
+      & landscape_optimizer_record, p_landscape_optimizer_native, &
       & landscape_opt_algorithm_name, landscape_ts_method_name, &
       & landscape_irc_method_name, &
       & landscape_ts_method_from_name, landscape_ts_method_is_band, &
@@ -5808,18 +5810,7 @@ pure function landscape_native_engine_from_name(name) result(engine)
    !> Native engine identifier, 0 for a landscape method name
    integer :: engine
 
-   select case (landscape_lowercase(name))
-   case ('ancopt', 'rf')
-      engine = p_engine_rf
-   case ('lancopt', 'l-ancopt')
-      engine = p_engine_lbfgs
-   case ('fire', 'inertial')
-      engine = p_engine_inertial
-   case ('pbc_lbfgs')
-      engine = p_engine_pbc_lbfgs
-   case default
-      engine = 0
-   end select
+   engine = landscape_optimizer_id_from_name(p_landscape_optimizer_native, name)
 
 end function landscape_native_engine_from_name
 
@@ -5838,19 +5829,10 @@ pure function landscape_native_engine_name(engine) result(name)
    integer, intent(in) :: engine
    !> Lower case engine name
    character(len=:), allocatable :: name
+   type(landscape_optimizer_record) :: record
 
-   select case (engine)
-   case (p_engine_rf)
-      name = 'ancopt'
-   case (p_engine_lbfgs)
-      name = 'lancopt'
-   case (p_engine_inertial)
-      name = 'fire'
-   case (p_engine_pbc_lbfgs)
-      name = 'pbc_lbfgs'
-   case default
-      name = 'unknown'
-   end select
+   record = landscape_optimizer_lookup(p_landscape_optimizer_native, engine)
+   name = trim(record%name)
 
 end function landscape_native_engine_name
 

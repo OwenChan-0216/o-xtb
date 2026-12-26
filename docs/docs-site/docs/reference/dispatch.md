@@ -43,6 +43,44 @@ The ordinary executable first parses the input geometry and options into the his
 
 The suite dispatch enumerates suite run types separately from native run types. It also drives suite-only checks, output suppression/bridging, the `--ljson` task metadata and budget mapping. `--cycles` only bridges to a suite task's step budget; suite `--lvib` has no step budget. Do not broaden a route based only on a spelling accepted by the parser.
 
+## Optimizer registration and ANC reuse
+
+Since 0.7.2, `src/landscape/types/settings.f90` registers each optimizer by
+**family and engine ID**. A numeric ID alone is ambiguous: ID 1 means SD in
+Landscape and ANCopt in the native driver. The CLI resolves canonical names
+and aliases through this registry. The Landscape driver looks up the record
+once per minimization, then uses the engine ID and step policy for direction
+and trust-region handling. The remaining fields describe the method's own
+implementation, not user-selectable combinations of independent strategies.
+
+The source does not implement one interchangeable “optimizer” behind these
+names. `--opt` and `--ohess` without a native engine route to Landscape;
+`--opt --method lbfgs` is Landscape L-BFGS, while `--method ancopt` (`rf`),
+`lancopt` (`l-ancopt`), `fire` (`inertial`) and `pbc_lbfgs` select native
+engines. Direct `--lopt` uses `--lopt-engine` (`sd`, `cg`, `lbfgs`, `bfgs`,
+`diis`, `rfo`). These are real method distinctions, not aliases for the same
+numerical kernel (`src/prog/main.F90`, `src/relaxation_engine.f90`,
+`src/landscape/optimize/driver.f90`).
+
+| Strategy axis | Native ANCopt / L-ANCopt in source | Landscape minimizer | Reuse boundary |
+|---|---|---|---|
+| Coordinates | ANCopt builds an approximate normal-coordinate (ANC) basis from a projected Lindh model Hessian (or a requested Hessian file), diagonalizes it, and optimizes in that transformed basis. L-ANCopt is a low-memory native implementation, not Cartesian suite L-BFGS. | `landscape_optimize_model` stores a flat Cartesian `3N` vector in bohr. Its objective receives that vector; no ANC transformation is applied. | Share geometry/result handoff and coordinate utilities only where units/order match. Reusing the native ANC basis would change the suite coordinate model and is not a drop-in abstraction. |
+| Preconditioning | The model-Hessian eigenvectors define ANC coordinates; diagonal curvatures are bounded by native `hlow`/`hmax` and their inverses seed the native L-BFGS step. The model/basis is regenerated at ANC macro-cycle boundaries. | SD and CG derive directions from gradients/history; L-BFGS uses correction pairs and a clamped scalar `gamma`; BFGS can start from identity-like `hlow*I` or the optional model Hessian; RFO uses its supplied Hessian with a positive-curvature floor. These are separate choices, not one common preconditioner. | Hessian/model acquisition and provenance are possible service seams. Do not equate ANC's transformed diagonal preconditioner with Landscape's Cartesian Hessian, nor silently substitute one for another. |
+| Direction | The native ANC/L-ANC path transforms the Cartesian gradient to ANC coordinates and uses the native L-BFGS/RF machinery there. FIRE instead evolves velocities with its own inertial update. | Six distinct direction implementations are dispatched in `optimize/driver.f90`; BFGS/DIIS/RFO failures can fall back to steepest descent, which is recorded. | A typed direction interface may be shared as plumbing; direction formulas, state and fallback rules must remain method-owned. FIRE is not an ANC direction. |
+| Step length / acceptance | Native ANC relaxation limits each ANC component by its `maxdispl`, applies its own micro-cycle/rebuild logic, and has native acceptance/electronic-state behavior. L-ANCopt has its own low-memory loop; FIRE has its own time-step/velocity controls. | Non-RFO directions are clipped by Cartesian vector norm to `max_displ`; when enabled, Armijo backtracking halves the trial length. Without line search, a trial is accepted only if energy does not rise. RFO uses a trust radius, compares actual/predicted decrease and updates the radius; repeated rejection can invoke SD fallback. | Share validation/reporting of step limits only with explicit semantics. A scalar “step size” abstraction cannot erase component-wise ANC clipping, Armijo versus energy-only acceptance, RFO trust control, or FIRE dynamics. |
+| Constraints | Native ANCopt projects translations/rotations or fixed atoms while constructing its reduced coordinate space; the exact fixed-atom variable count is handled in the native optimizer. | The calculator zeroes fixed-atom gradients, and accepted directions are explicitly projected so `$fix` atoms do not move, including Hessian-based RFO. Band searches and IRC reject `$fix`; not every suite task has the same constraint contract. | Share the fixed-atom source/mask and verified projection primitive where semantics agree. Do not share an assumption that every algorithm/task supports the same constraint set; Hessian probes and accepted steps have different rules. |
+| Stop criteria | Native ANC/L-ANC convergence is based on energy-change and gradient thresholds in their native coordinates/logic; the shown ANC relaxation requires both and also has native cycle limits/rebuild behavior. It does not require Landscape's four final-step tests. | Landscape requires all configured tests: absolute energy change, maximum and RMS Cartesian gradient, and (for accepted steps) maximum and RMS Cartesian displacement. It also has a step budget and a stagnation exit; a rejected step does not pass merely because its zero displacement is small. | Share threshold configuration/report formats only as data plumbing. Keep per-algorithm stopping predicates and nonconvergence outcomes distinct; do not force ANC onto Landscape's numerical standard. |
+
+The shared interface is **registration plus explicit strategy contracts**,
+not replacing ANCopt internals with the suite driver or claiming a shared
+algorithm. Calculator evaluation, method identity, common diagnostics, budgets,
+constraint masks and result reporting can be coordinated incrementally, but
+only when a caller retains its own coordinate basis, preconditioner/direction,
+step acceptance, constraints and stopping rule. In particular, native ANCopt's
+approximate normal coordinates are a real implementation feature that can
+inspire a separately tested strategy, not a reusable policy currently exposed
+by the Landscape minimizer.
+
 ## Real overlap, real differences
 
 | Area | Keep separate | Candidates for shared maintenance (not a claim already unified) |

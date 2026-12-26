@@ -4883,6 +4883,17 @@ add_test("xtb/native-opt-lbfgs-symbols"
 # token of the *other* path, so "the wrong path ran" and "both paths ran" are
 # both failures (`docs/_simplify-recon/42-stage3a-impl.md`).
 #
+# B2 routing regression: existing tests cover canonical method tables and
+# step-budget mapping; this checks aliases/case, cross-class refusals and that
+# --opt/--ohess reach the selected implementation and finish their products.
+add_test("xtb/landscape-opt-method-routing"
+  ${CMAKE_COMMAND}
+  -DPYTHON=${Python3_EXECUTABLE}
+  -DSCRIPT=${LANDSCAPE-CLI-PY}
+  "-DARGS=optmethodrouting;${LANDSCAPE-E2E-XTB};${LANDSCAPE-H2O};${CMAKE_CURRENT_BINARY_DIR}/landscape-opt-method-routing"
+  -DRUNDIR=${CMAKE_CURRENT_BINARY_DIR}/landscape-opt-method-routing
+  -P "${CMAKE_CURRENT_BINARY_DIR}/landscape_cli_py.cmake")
+
 # `--opt` runs the suite optimiser once, and the native ANCopt block next to it
 # is suppressed (R24/M-3); the two milestone tokens (`landscape: lbfgs
 # minimisation` versus `ANC micro-cycles`) and the `landscape_opt.json` of
