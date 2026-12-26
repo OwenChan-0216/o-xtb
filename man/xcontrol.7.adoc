@@ -6,7 +6,7 @@ XCONTROL(7)
 
 NAME
 ----
-xcontrol - instruction file for `oxtb(1)` (o-xtb 0.7.1, xTB 6.8.0 Hamiltonian),
+xcontrol - instruction file for `oxtb(1)` (o-xtb 0.7.2, xTB 6.8.0 Hamiltonian),
 the xcontrol input of xTB 6.0 and newer
 
 SYNOPSIS
