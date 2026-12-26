@@ -39,7 +39,7 @@ isolated molecules (H–Lr). The Fortran implementation provides analytic
 gradients and numerical Hessians without a Rust runtime or a separate g-xTB
 installation. See the [implementation and validation notes](src/gxtb/README.md).
 
-Product version `0.6.0`, engine xTB `6.8.0`.
+Product version `0.6.1`, engine xTB `6.8.0`.
 
 Names: the command and the project are `oxtb` / `o-xtb`, but output file names
 keep their historical xTB spellings (`xtbopt.xyz`, `xtbscan.log`,
