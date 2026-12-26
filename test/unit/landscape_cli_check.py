@@ -1215,7 +1215,17 @@ def check_gfn(exe, inp, rundir):
     if default != energies["2"]:
         fail("the default method (%s) differs from --gfn 2 (%s)"
              % (default, energies["2"]))
-    print("gfn values: gfn0 %s, gfn1 %s, gfn2 %s, gfnff %s"
+    # g-xTB and GFN selectors are mutually exclusive in both orders, and a
+    # repeated selector must be diagnosed rather than silently choosing one.
+    for args, reason in ((["--gfn", "2", "--gxtb"], "--gxtb"),
+                         (["--gxtb", "--gfn", "2"], "--gfn"),
+                         (["--gxtb", "--gxtb"], "Repeated --gxtb")):
+        directory = os.path.join(rundir, "conflict-" + str(len(args)) + "-" + reason.replace("--", ""))
+        shutil.rmtree(directory, ignore_errors=True)
+        status, output = run(exe, inp, args + ["--sp", "--norestart"], directory)
+        if status == 0 or reason not in output:
+            fail("method selector conflict %s was not rejected as expected" % args, output)
+    print("gfn values: gfn0 %s, gfn1 %s, gfn2 %s, gfnff %s; gxtb conflicts rejected"
           % (energies["0"], energies["1"], energies["2"], gfnff))
 
     # (3) the xcontrol route validates the same way and, for every legal
@@ -6696,9 +6706,25 @@ def check_help_topic(exe, inp, rundir, main_src):
     # be expected to.
     expected = implemented - set(HELP_ALLOWLIST)
 
-    status, page = run_help(exe, rundir, ["--help"])
+    status, home = run_help(exe, rundir, ["--help"])
     if status != 0:
-        fail("oxtb --help terminated with status %d" % status, page)
+        fail("oxtb --help terminated with status %d" % status, home)
+    home_lines = [line for line in home.splitlines()
+                  if not line.startswith("normal termination of ")]
+    if not 45 <= len(home_lines) <= 65:
+        fail("the concise --help page has %d lines, expected 45-65"
+             % len(home_lines), home)
+    for phrase in ("--opt", "--lts", "--lscan", "--lirc", "--lvib", "--help --all",
+                   "--help --methods", "--help --periodic"):
+        if phrase not in home:
+            fail("the concise --help page misses %s" % phrase, home)
+    for flag in set(re.findall(r'--help (--[a-z-]+)', home)):
+        code, detail = run_help(exe, rundir, ['--help', flag])
+        if code or (flag != '--lts' and 'Example: oxtb ts.xyz --lts' in detail):
+            fail('broken or unrelated help example: ' + flag, detail)
+    status, page = run_help(exe, rundir, ["--help", "--all"])
+    if status != 0:
+        fail("oxtb --help --all terminated with status %d" % status, page)
     shown = index_spellings(page)
     missing = sorted(expected - shown)
     phantom = sorted(shown - expected)
@@ -6708,7 +6734,7 @@ def check_help_topic(exe, inp, rundir, main_src):
     if phantom:
         fail("the index shows %d spellings the parser does not implement: %s"
              % (len(phantom), " ".join(phantom)), page)
-    print("index: %d spellings, the %d implemented ones, none phantom"
+    print("--help --all: %d spellings, the %d implemented ones, none phantom"
           % (len(shown), len(expected)))
 
     for topic, first, phrase in HELP_TOPIC_SAMPLES:
@@ -6717,15 +6743,17 @@ def check_help_topic(exe, inp, rundir, main_src):
             fail("oxtb --help %s terminated with status %d" % (topic, status),
                  out)
         lines = out.splitlines()
-        if not lines or lines[0].strip() != first:
-            fail("oxtb --help %s did not start with %r" % (topic, first), out)
+        expected_first = ("Task guide: --" + topic.lstrip("-")
+                          if topic in ("--hess", "--lopt") else first)
+        if not lines or lines[0].strip() != expected_first:
+            fail("oxtb --help %s did not start with %r" % (topic, expected_first), out)
         if phrase not in out:
             fail("oxtb --help %s misses the text %r" % (topic, phrase), out)
-        if len(lines) > 40:
-            fail("oxtb --help %s printed %d lines, the whole index?"
+        if len(lines) > 160:
+            fail("oxtb --help %s printed %d lines, unexpectedly long"
                  % (topic, len(lines)), out)
         if "Native run types" in out or "Landscape suite tasks" in out:
-            fail("oxtb --help %s printed the whole index" % topic, out)
+            fail("oxtb --help %s printed the full grouped index" % topic, out)
     print("topics: %d sampled options print their own full text"
           % len(HELP_TOPIC_SAMPLES))
 
@@ -6749,6 +6777,73 @@ def check_help_topic(exe, inp, rundir, main_src):
     if "Native run types" in cat or "--gfn" in cat:
         fail("oxtb --help saddle printed another category", cat)
     print("categories: --help saddle prints one group (%d lines)" % len(lines))
+
+    # Task guides reuse full option records; method selectors narrow the
+    # saddle guide to applicable settings only.
+    status, opt_guide = run_help(exe, rundir, ["--help", "--opt"])
+    if status != 0 or "--lopt-engine" not in opt_guide or "Values:" not in opt_guide:
+        fail("the --opt task guide lacks its option details", opt_guide)
+    for flag in ('--opt', '--ohess'):
+        status, guide = run_help(exe, rundir, ['--help', flag])
+        if status or '--method' not in guide or re.search(r'^  --l(?:opt|vib)-', guide, re.M):
+            fail('guide lists conflicting task controls: ' + flag, guide)
+    status, neb_guide = run_help(exe, rundir, ["--help", "--lts", "neb"])
+    if status != 0 or "Selected --lts-method neb" not in neb_guide:
+        fail("the --lts neb guide did not select the method", neb_guide)
+    if "--lts-escape-step" in neb_guide or "--lts-images" not in neb_guide:
+        fail("the --lts neb guide includes unrelated options", neb_guide)
+    status, autoneb_guide = run_help(exe, rundir, ["--help", "--lts", "autoneb"])
+    if status != 0 or "--lts-autoneb-nstart" not in autoneb_guide:
+        fail("the --lts autoneb guide lacks AutoNEB controls", autoneb_guide)
+    if "--lts-string-nnodes" in autoneb_guide:
+        fail("the --lts autoneb guide includes string controls", autoneb_guide)
+
+    status, prfo = run_help(exe, rundir, ["--help", "--lts", "prfo"])
+    if status != 0 or "Example: oxtb ts.xyz --lts --lts-method prfo" not in prfo:
+        fail("the --lts prfo guide has no PRFO example", prfo)
+    if "--lts-delta" in prfo or "--lts-images" in prfo or "--lts-trust" not in prfo:
+        fail("the --lts prfo guide has wrong reader-group options", prfo)
+    status, dimer = run_help(exe, rundir, ["--help", "--lts", "dimer"])
+    if status != 0 or "--lts-delta" not in dimer or "--lts-trust" in dimer:
+        fail("the --lts dimer guide has wrong reader-group options", dimer)
+    status, string_guide = run_help(exe, rundir, ["--help", "--lts", "string"])
+    if status != 0 or "--lts-frms-max" not in string_guide or "--lts-frms-avg" in string_guide:
+        fail("the --lts string guide has wrong combined force-threshold spelling", string_guide)
+    status, neb_upper = run_help(exe, rundir, ["--help", "--LTS", "NEB"])
+    if status != 0 or "--lts-images" not in neb_upper:
+        fail("the case-insensitive --LTS NEB query failed", neb_upper)
+    for invalid in ("BAD", "/", "neb/garbage"):
+        status, invalid_page = run_help(exe, rundir, ["--help", "--lts", invalid])
+        if status == 0:
+            fail("invalid --lts method %r exited 0" % invalid, invalid_page)
+
+    for topic, expected in (("methods", "GFN-FF"), ("periodic", "pbc_lbfgs")):
+        status, guide = run_help(exe, rundir, ["--help", "--" + topic])
+        if status != 0 or expected not in guide:
+            fail("--help --%s lacks its measured guide" % topic, guide)
+    status, scan_guide = run_help(exe, rundir, ["--help", "--lscan"])
+    if "--lscan-atoms 1,2 --lscan-step .02 --lscan-nstep 3" not in scan_guide:
+        fail("the --lscan guide lacks a complete runnable example", scan_guide)
+
+    # A bare name keeps its original option/category semantics; only real
+    # task flags activate task guides.
+    for topic, first in (("opt", "-o, --opt [LEVEL]"),
+                         ("scan", "Scan options (--lscan)"),
+                         ("irc", "IRC options (--lirc)"),
+                         ("saddle", "Saddle search options (--lts)")):
+        status, legacy = run_help(exe, rundir, ["--help", topic])
+        if status != 0 or not legacy.splitlines() or legacy.splitlines()[0].strip() != first:
+            fail("bare --help %s lost its existing meaning" % topic, legacy)
+        if "Task guide:" in legacy:
+            fail("bare --help %s was treated as a task flag" % topic, legacy)
+    # Preserve the legacy dashed category lookup without inventing tasks.
+    for category in ("scan", "irc", "solvation", "output"):
+        if run_help(exe, rundir, ["--help", "--" + category]) != run_help(exe, rundir, ["--help", category]):
+            fail("dashed category changed: " + category)
+    for fake in ("--ts", "--freq"):
+        status, fake_page = run_help(exe, rundir, ["--help", fake])
+        if status == 0 or "Task guide:" in fake_page:
+            fail("pseudo task flag %s was accepted as a guide" % fake, fake_page)
 
     # An unknown topic is an error that lists the categories.
     status, bad = run_help(exe, rundir, ["--help", "nonsense"])

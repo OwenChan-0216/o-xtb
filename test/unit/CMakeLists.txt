@@ -5303,8 +5303,8 @@ add_test("xtb/landscape-path-alignpath-clash"
   -DRUNDIR=${CMAKE_CURRENT_BINARY_DIR}/landscape-path-alignpath-clash
   -P "${CMAKE_CURRENT_BINARY_DIR}/landscape_cli_py.cmake")
 
-# `--help` is a grouped index now (`docs/_simplify-recon/123-help-restructure.md`)
-# and `--help <topic>` prints one option, one category or an error.  Nothing
+# `--help` is the overview; `--help --all` is the complete grouped index.
+# `--help <topic>` prints an option, category, guide or error. Nothing
 # covered the dispatch before: `xtb/Argparser_print_help` only ran `--help` and
 # read its exit status.  `landscape_cli_check.py` mode `helptopic` compares the
 # spelling set of the rendered index with the set the **parser** implements

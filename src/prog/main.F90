@@ -2109,7 +2109,7 @@ contains
       integer :: idum, ndum
       logical :: ldum
       real(wp) :: ddum
-      character(len=:), allocatable :: flag, sec
+      character(len=:), allocatable :: flag, sec, help_detail
       logical :: exist
       integer :: iscan, idum2
       real(wp) :: scan_step_user(2)
@@ -2231,11 +2231,12 @@ contains
          !> The `--help` page and the `--help-values` table.  The definition is
          !> in `src/xhelp.f90`; the explicit interface is needed for the
          !> optional `values_only` argument of the last call site.
-         subroutine help(iunit, topic, status, values_only)
+         subroutine help(iunit, topic, status, values_only, detail_topic)
             integer, intent(in) :: iunit
             character(len=*), intent(in) :: topic
             integer, intent(out) :: status
             logical, intent(in), optional :: values_only
+            character(len=*), intent(in), optional :: detail_topic
          end subroutine help
       end interface
 
@@ -2311,11 +2312,19 @@ contains
             ! without its dashes), a category key or any other word.  The
             ! parser returns a bare word through `nextArg` and the
             ! immediately following flag through `nextFlag`; a missing topic
-            ! prints the grouped index and an unknown one is an error.
+            ! prints the overview and an unknown one is an error.
             call args%nextArg(sec)
             if (.not. allocated(sec)) call args%nextFlag(sec)
             if (allocated(sec)) then
-               call help(env%unit, sec, help_status)
+               if (landscape_lowercase(sec) == '--lts') then
+                  call args%nextArg(help_detail)
+                  if (.not. allocated(help_detail)) call args%nextFlag(help_detail)
+               end if
+               if (allocated(help_detail)) then
+                  call help(env%unit, sec, help_status, detail_topic=help_detail)
+               else
+                  call help(env%unit, sec, help_status)
+               end if
             else
                call help(env%unit, '', help_status)
             end if

@@ -100,7 +100,7 @@ write(iunit,'(3x,a)') &
    ""
 end subroutine citation
 
-subroutine help(iunit, topic, status, values_only)
+subroutine help(iunit, topic, status, values_only, detail_topic)
    use xtb_features, only : get_xtb_feature
    !> Write the `--help` page, the full text of one option, one category of
    !> the grouped index, or (with `values_only`) the machine readable value
@@ -115,6 +115,8 @@ subroutine help(iunit, topic, status, values_only)
    integer, intent(out) :: status
    !> Write the `--help-values` table instead of a help page
    logical, intent(in), optional :: values_only
+   !> Optional method selector for a task guide (for example `neb` with `--lts`)
+   character(len=*), intent(in), optional :: detail_topic
 
    !> One documented command line option of the page.
    type :: help_option
@@ -237,7 +239,7 @@ subroutine help(iunit, topic, status, values_only)
       "Performance and machine settings"]
    type(help_option) :: opts(n_opt)
    integer :: n, i, icat
-   character(len=:), allocatable :: norm, norm_lower
+   character(len=:), allocatable :: norm, norm_lower, method_lower
 
    !> Basic ANSI SGR sequences (8/16 colour only, reset after each run);
    !> they are decoration and are inserted into, never added to, the text
@@ -1360,7 +1362,9 @@ subroutine help(iunit, topic, status, values_only)
       [character(len=160) :: "    turns all warnings into hard errors"])
    call add("-h, --help", "output", &
       "show this help page", &
-      [character(len=160) :: "    show help page"])
+      [character(len=160) :: &
+      "    show a concise overview. Use oxtb --help --all for the full index,", &
+      "    oxtb --help --opt for a task guide or oxtb --help --lts neb for NEB."])
    call add("--coffee", "workflow", &
       "run the built-in caffeine molecule", &
       [character(len=160) :: &
@@ -1407,13 +1411,34 @@ subroutine help(iunit, topic, status, values_only)
    end if
 
    if (len_trim(topic) == 0) then
-      call write_index(iunit, use_color)
+      call write_home(iunit, use_color)
       status = 0
       return
    end if
 
    norm = strip_dashes(topic)
    norm_lower = to_lower(norm)
+   if (norm_lower == 'all') then
+      call write_index(iunit, use_color)
+      status = 0
+      return
+   end if
+   if (is_task_guide(topic)) then
+      method_lower = ''
+      if (present(detail_topic)) method_lower = to_lower(strip_dashes(detail_topic))
+      call write_task_guide(iunit, norm_lower, method_lower, use_color, status)
+      return
+   end if
+   if (topic_is_flag(topic, '--methods')) then
+      call write_reference_guide(iunit, 'methods')
+      status = 0
+      return
+   end if
+   if (topic_is_flag(topic, '--periodic')) then
+      call write_reference_guide(iunit, 'periodic')
+      status = 0
+      return
+   end if
    do icat = 1, n_cat
       if (norm_lower == cat_key(icat)) then
          call write_category(iunit, icat, use_color)
@@ -1581,6 +1606,265 @@ contains
          aliases_exact = aliases_exact // "/" // key_exact // "/"
       end if
    end subroutine append_alias
+
+   !> True for the task names that have dedicated help guides.
+   logical function topic_is_flag(topic, flag)
+      character(len=*), intent(in) :: topic, flag
+      topic_is_flag = trim(to_lower(topic)) == flag
+   end function topic_is_flag
+
+   logical function is_task_guide(topic)
+      character(len=*), intent(in) :: topic
+      select case (to_lower(trim(topic)))
+      case ('--opt', '--lopt', '--ohess', '--hess', '--lscan', '--lts', '--lirc', '--lvib')
+         is_task_guide = .true.
+      case default
+         is_task_guide = .false.
+      end select
+   end function is_task_guide
+
+   !> Concise default page; the full generated option inventory remains in
+   !> `write_index` and the authoritative option records above.
+   subroutine write_home(iunit, use_color)
+      integer, intent(in) :: iunit
+      logical, intent(in) :: use_color
+      write(iunit,'(a)') &
+         styled('Usage:', sgr_usage, use_color) // ' oxtb [OPTIONS] <GEOMETRY> [OPTIONS]', &
+         '', &
+         'Choose a task:', &
+         '  Single point / gradient: --sp  --grad', &
+         '  Geometry optimisation: --opt  --lopt', &
+         '  Hessian / frequencies: --hess  --ohess  --lvib', &
+         '  Scan / saddle / reaction path: --lscan  --lts  --lirc', &
+         '  Molecular dynamics: --md', &
+         '', &
+         'Choose a method:', &
+         '  GFN Hamiltonian: --gfn 0|1|2|ff (default 2), or --gxtb', &
+         '  Optimisers and task methods: --method; see task guides below', &
+         '', &
+         'Common settings:', &
+         '  Charge, spin, precision, temperature, input and parallelism are', &
+         '  controlled by --chrg, --uhf, --acc, --etemp, --input and -P.', &
+         '  Machine-readable output: --ljson; namespace: --namespace.', &
+         '', &
+         'Task guides (include the existing option details and examples):', &
+         '  --help --opt  --help --ohess  --help --hess  --help --lvib', &
+         '  --help --lscan  --help --lts [neb|cineb|autoneb|string|gsm|prfo|bprfo|dimer]', &
+         '  --help --lirc  --help --methods  --help --periodic', &
+         '', &
+         'More topics:', &
+         '  oxtb --help --alpb       Solvation models and solvents', &
+         '  oxtb --help --ljson      Machine-readable results', &
+         '  oxtb --help --method     Algorithm names and aliases', &
+         '  oxtb --help --gxtb       Molecular g-xTB capabilities and limits', &
+         'Full grouped option index: oxtb --help --all', &
+         '', &
+         'Examples:', &
+         '  oxtb water.xyz --opt tight', &
+         '  oxtb water.xyz --gxtb --ohess tight', &
+         '  oxtb water.xyz --lts --lts-method neb --lts-product product.xyz', &
+         '  oxtb --help --lts neb', &
+         '', &
+         'Geometry formats include XYZ, TM coordinate, SDF/MOL, PDB and POSCAR.', &
+         'See `man 1 oxtb` and `man 7 xcontrol` for the complete reference.', &
+         '', &
+         'More commands:', &
+         '  oxtb info water.xyz       Inspect a geometry', &
+         '  oxtb dock --help          Docking options', &
+         '  oxtb --help-values        Machine-readable option values', &
+         '  oxtb --version            Product and engine versions', &
+         '  oxtb --license            Licence notice'
+   end subroutine write_home
+
+   !> Task guide from the existing option table; optional method narrows a
+   !> saddle guide without creating a second set of parameter descriptions.
+   subroutine write_task_guide(iunit, task, method, use_color, status)
+      integer, intent(in) :: iunit
+      character(len=*), intent(in) :: task, method
+      logical, intent(in) :: use_color
+      integer, intent(out) :: status
+      integer :: i
+      logical :: show_detail, show_entry
+      character(len=16) :: heading
+      select case (task)
+      case ('lopt'); heading = 'minimisation'
+      case ('opt', 'ohess', 'hess'); heading = 'runtypes'
+      case ('scan', 'lscan'); heading = 'scan'
+      case ('ts', 'lts'); heading = 'saddle'
+      case ('irc', 'lirc'); heading = 'irc'
+      case ('freq', 'lvib'); heading = 'frequencies'
+      end select
+      status = 0
+      write(iunit,'(a)') styled('Task guide: --'//trim(task), sgr_heading, use_color), ''
+      select case (task)
+      case ('opt', 'lopt')
+         if (task == 'opt') then
+            write(iunit,'(a)') 'Example: oxtb water.xyz --opt tight', ''
+         else
+            write(iunit,'(a)') 'Example: oxtb water.xyz --lopt --lopt-level tight', ''
+         end if
+      case ('ohess')
+         write(iunit,'(a)') 'Example: oxtb water.xyz --ohess tight', &
+            'For custom frequency settings, optimise first and run --lvib separately.', &
+            'Do not combine --ohess with --lvib-* or --lopt-* options.', ''
+      case ('hess')
+         write(iunit,'(a)') 'Option group: runtypes.', 'Example: oxtb water.xyz --hess', ''
+      case ('scan', 'lscan')
+         write(iunit,'(a)') 'Option group: scan.', &
+            'Example: oxtb water.xyz --lscan --lscan-coord distance --lscan-atoms 1,2 --lscan-step .02 --lscan-nstep 3', ''
+      case ('ts', 'lts')
+         write(iunit,'(a)') 'Option groups: saddle and band, filtered by the selected method.', ''
+      case ('irc', 'lirc')
+         write(iunit,'(a)') 'Option groups: suite, levels, irc.', &
+            'Example: oxtb transition-state.xyz --lirc --lirc-method hpc', ''
+      case ('freq', 'lvib')
+         write(iunit,'(a)') 'Option groups: suite, levels, frequencies.', &
+            'Example: oxtb water.xyz --lvib', ''
+      end select
+      if (len_trim(method) > 0) then
+         if (.not. any(v_saddle == method)) then
+            call write_unknown(iunit, method, use_color)
+            status = 1
+            return
+         end if
+         write(iunit,'(a)') 'Selected --lts-method '//trim(method)//': applicable settings only.'
+         select case (method)
+         case ('prfo'); write(iunit,'(a)') 'Example: oxtb ts.xyz --lts --lts-method prfo'
+         case ('bprfo'); write(iunit,'(a)') 'Example: oxtb ts.xyz --lts --lts-method bprfo'
+         case ('dimer'); write(iunit,'(a)') 'Example: oxtb reactant.xyz --lts --lts-method dimer'
+         case ('neb'); write(iunit,'(a)') 'Example: oxtb reactant.xyz --lts --lts-method neb --lts-product product.xyz'
+         case ('cineb'); write(iunit,'(a)') 'Example: oxtb reactant.xyz --lts --lts-method cineb --lts-product product.xyz'
+         case ('autoneb'); write(iunit,'(a)') 'Example: oxtb reactant.xyz --lts --lts-method autoneb --lts-product product.xyz'
+         case ('string'); write(iunit,'(a)') 'Example: oxtb reactant.xyz --lts --lts-method string --lts-product product.xyz'
+         case ('gsm'); write(iunit,'(a)') 'Example: oxtb reactant.xyz --lts --lts-method gsm --lts-product product.xyz'
+         end select
+         write(iunit,'(a)') ''
+      else if (task == 'lts') then
+         write(iunit,'(a)') 'Single-ended: prfo, bprfo, dimer. Two endpoints: neb, cineb, autoneb, string, gsm.', &
+            'Example: oxtb ts.xyz --lts --lts-method prfo', 'For one method: oxtb --help --lts neb', ''
+      end if
+      do i = 1, n
+         show_detail = index(opts(i)%aliases, '/'//task//'/') > 0
+         show_entry = (opts(i)%spellings == '--method NAME' .and. &
+            any(task == [character(len=5) :: 'opt','ohess','lopt','lscan','lirc','lts'])) .or. &
+            (opts(i)%category == heading .and. heading /= 'runtypes')
+         if (task == 'lts' .and. (opts(i)%category == 'saddle' .or. opts(i)%category == 'band')) then
+            if (opts(i)%category == 'saddle') show_entry = len_trim(method) == 0 .or. &
+               method_reads_saddle(opts(i)%spellings, method)
+            if (opts(i)%category == 'band') show_entry = len_trim(method) == 0 .or. &
+               method_reads_band(opts(i)%spellings, method)
+         end if
+         if (show_detail) then
+            call write_option(iunit, i, use_color)
+         else if (show_entry) then
+            if ((method == 'string' .or. method == 'gsm') .and. &
+                opts(i)%spellings == '--lts-frms-avg VALUE, --lts-frms-max VALUE') then
+               write(iunit,'(a)') '  ' // styled('--lts-frms-max VALUE', sgr_spelling, use_color) // &
+                  '  ' // trim(opts(i)%summary)
+            else
+               call write_entry(iunit, i, use_color)
+            end if
+         end if
+      end do
+      if (task == 'opt' .or. task == 'ohess') then
+         write(iunit,'(a)') '  --cycles N  maximum optimisation steps', &
+            'Landscape (default route): --method sd|cg|lbfgs|bfgs|diis|rfo', &
+            'Native: --method ancopt|lancopt|fire|pbc_lbfgs (not with --gxtb)', &
+            'For --lopt-engine and other --lopt-* controls use --lopt instead:', &
+            '  oxtb --help --lopt'
+      end if
+      write(iunit,'(a)') '', 'For full descriptions of a flag: oxtb --help --FLAG.'
+   end subroutine write_task_guide
+
+   pure logical function method_reads_saddle(spelling, method)
+      character(len=*), intent(in) :: spelling, method
+      method_reads_saddle = .false.
+      select case (trim(spelling))
+      case ('--lts-method NAME')
+         method_reads_saddle = .true.
+      case ('--lts-max-steps N', '--lts-level LEVEL', '--lts-no-verify', '--lts-restart MODE')
+         method_reads_saddle = .true.
+      case ('--lts-no-rigid')
+         method_reads_saddle = method == 'prfo' .or. method == 'bprfo' .or. method == 'dimer'
+      case ('--lts-trust VALUE', '--lts-trust-max VALUE', '--lts-hlow VALUE', &
+            '--lts-mode-overlap-min VALUE', '--lts-target-mode N', '--lts-init-mode MODE', &
+            '--lts-recalc N', '--lts-escape-step VALUE')
+         method_reads_saddle = method == 'prfo' .or. method == 'bprfo'
+      ! The confirmation Hessian is shared by all searches, including dimer.
+      case ('--lts-hessian SOURCE', &
+            '--lts-hessian-file NAME', '--lts-hess-step VALUE', '--lts-step VALUE', &
+            '--lts-sccacc VALUE', '--lts-hess-jobs N')
+         method_reads_saddle = .true.
+      case ('--lts-alpha VALUE', '--lts-micro-cycles N')
+         method_reads_saddle = method == 'bprfo'
+      case ('--lts-delta VALUE', '--lts-dr VALUE', '--lts-rot-max-iter N', &
+            '--lts-rot-alpha VALUE', '--lts-rot-frms VALUE', '--lts-ninit MODE', &
+            '--lts-seed N', '--lts-step-max VALUE', '--lts-step0 VALUE', &
+            '--lts-translate-max-iter N')
+         method_reads_saddle = method == 'dimer'
+      end select
+   end function method_reads_saddle
+
+   pure logical function method_reads_band(spelling, method)
+      character(len=*), intent(in) :: spelling, method
+      logical :: neb_family, band_family, string_family
+      neb_family = method == 'neb' .or. method == 'cineb' .or. method == 'autoneb'
+      band_family = neb_family .or. method == 'string' .or. method == 'gsm'
+      string_family = method == 'string' .or. method == 'gsm'
+      method_reads_band = .false.
+      select case (trim(spelling))
+      case ('--lts-product NAME', '--lts-climb', '--lts-no-align', '--lts-relax-ends', &
+            '--lts-max-displ VALUE', '--lts-frms-avg VALUE, --lts-frms-max VALUE')
+         method_reads_band = band_family
+      case ('--lts-images N', '--lts-kmin VALUE, --lts-kmax VALUE', '--lts-kdecay VALUE', &
+            '--lts-no-dynamic-k', '--lts-no-idpp', '--lts-climb-switch VALUE')
+         method_reads_band = neb_family
+      case ('--lts-autoneb-nstart N', '--lts-autoneb-max-paths N', &
+            '--lts-autoneb-max-depth N', '--lts-autoneb-restart NAME')
+         method_reads_band = method == 'autoneb'
+      case ('--lts-string-nnodes N', '--lts-string-grow-tol VALUE', '--lts-string-ds VALUE', &
+            '--lts-string-nu2 VALUE', '--lts-string-grow-steps N', &
+            '--lts-no-string-spline', '--lts-string-history')
+         method_reads_band = string_family
+      end select
+   end function method_reads_band
+
+   !> Method and boundary-condition guide from the measured capability cases.
+   subroutine write_reference_guide(iunit, topic)
+      integer, intent(in) :: iunit
+      character(len=*), intent(in) :: topic
+      if (topic == 'methods') then
+         write(iunit,'(a)') &
+            'Methods and task compatibility', &
+            'GFN0, GFN1, GFN2 and GFN-FF are distinct Hamiltonians; --method chooses', &
+            'a task engine, not a Hamiltonian. --gxtb is a separate backend, not a', &
+            'GFN selector: it requires an isolated 3D molecule, cold SCF and supported', &
+            'tasks/settings; no periodic systems, solvation, restart, properties or', &
+            'alternate Hamiltonians. See the --gxtb option details for the full limits.', &
+            'Native GFN1/GFN2 optimisation does not support periodic input. GFN-FF can', &
+            'optimise a periodic cell with --opt --method pbc_lbfgs; GFN0 can enter', &
+            'that path but the quartz probe did not converge in its tested budget.', &
+            'For transition states choose --lts --lts-method prfo|bprfo|dimer for a', &
+            'single-ended search, or neb|cineb|autoneb|string|gsm with two endpoints.', &
+            'Examples:', &
+            '  oxtb quartz.coord --gfn ff --opt --method pbc_lbfgs', &
+            '  oxtb molecule.xyz --gxtb --lopt', &
+            '  oxtb --help --lts neb'
+      else
+         write(iunit,'(a)') &
+            'Periodic optimisation', &
+            'Periodic support depends on the Hamiltonian and engine; choosing a', &
+            'different engine does not make every Hamiltonian periodic-capable.', &
+            'GFN1/GFN2 native optimisation refuses periodic input. Landscape methods', &
+            'are not periodic optimisers. GFN-FF with native --opt and --method', &
+            'pbc_lbfgs converged on the quartz reference probe. GFN0 entered the same', &
+            'path but did not converge within the tested 720 steps; this is not a', &
+            'support or convergence guarantee.', &
+            'g-xTB currently requires isolated 3D molecules and refuses periodic input.', &
+            'Example: oxtb quartz.coord --gfn ff --opt --method pbc_lbfgs', &
+            'For general method boundaries use: oxtb --help --methods'
+      end if
+   end subroutine write_reference_guide
 
    !> The grouped index: preamble, one line per option under its category,
    !> then the machine settings, output conventions and man pointer.
@@ -1751,7 +2035,7 @@ contains
          "", &
          styled("Usage:", sgr_usage, use_color) // " oxtb --help [TOPIC]", &
          "  " // styled("oxtb --help", sgr_usage, use_color) // &
-            "              grouped index of every option", &
+            " --all        grouped index of every option", &
          "  " // styled("oxtb --help", sgr_usage, use_color) // &
             " <OPTION>     full text of one option, e.g. oxtb --help --method", &
          "  " // styled("oxtb --help", sgr_usage, use_color) // &
