@@ -4560,6 +4560,13 @@ add_test("xtb/landscape-help-values"
 set_tests_properties(xtb/landscape-help-values PROPERTIES
   ENVIRONMENT "XTBPATH=${PROJECT_SOURCE_DIR};OMP_NUM_THREADS=1")
 
+add_test("xtb/capability-preflight"
+  "${Python3_EXECUTABLE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/capability_preflight_check.py"
+  "${XTB-EXE}" "${PROJECT_SOURCE_DIR}")
+set_tests_properties(xtb/capability-preflight PROPERTIES
+  ENVIRONMENT "XTBPATH=${PROJECT_SOURCE_DIR};OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1")
+
 # The two build inputs of the version header, `date` and `author`, are
 # compiled into the binary, so they decide whether two clean builds of one
 # commit produce the same bytes (report 209).

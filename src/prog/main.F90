@@ -34,6 +34,8 @@ module xtb_prog_main
    use xtb_type_data
    use xtb_type_environment, only: TEnvironment, init
    use xtb_prog_argparser
+   use xtb_prog_capabilities, only: capability_rejection, gx_native_error, gx_restart_error, &
+      & cap_gxtb, cap_gfn0, cap_gfn1, cap_gfn2, cap_gfnff, cap_other
    use xtb_solv_state
    use xtb_setparam
    use xtb_sphereparam
@@ -111,7 +113,7 @@ module xtb_prog_main
       & landscape_opt_algorithm_from_name, landscape_conv_level_known, &
       & landscape_opt_algorithm_name, landscape_ts_method_name, &
       & landscape_irc_method_name, &
-      & landscape_ts_method_from_name, &
+      & landscape_ts_method_from_name, landscape_ts_method_is_band, &
       & landscape_ts_init_mode_known, landscape_ts_ninit_known, &
       & landscape_irc_method_from_name, &
       & landscape_scan_coord_from_name, landscape_scan_coord_known, &
@@ -274,6 +276,8 @@ contains
       !> Landscape run type for the `$scan` diagnostic (empty when the run type
       !> is not a landscape task)
       character(len=16) :: lruntyp_flag
+      character(len=:), allocatable :: capability_message
+      integer :: backend
       !> Native ANCopt engine selected by `--method` (`p_engine_*`), 0 for a
       !> landscape method name and when the flag was not given; set by
       !> `parseArguments` (CLI redesign sections 4.7/4.8, R30/MEDIUM-1)
@@ -320,10 +324,10 @@ contains
       if (gx%enabled) then
          if (allocated(gx%unsupported)) call env%error('--gxtb is incompatible with '//gx%unsupported, source)
          if (gx%invalid) call env%error('Invalid or repeated option for --gxtb', source)
-         if (landscape_native_engine/=0) call env%error('--gxtb requires a landscape optimizer',source)
+         if (landscape_native_engine/=0) call env%error(gx_native_error,source)
          if (any([lset%engine%restart_mode,lsset%engine%restart_mode,ltset%engine%restart_mode, &
             & lircset%engine%restart_mode,lvset%engine%restart_mode]/=p_landscape_restart_off)) &
-            & call env%error('--gxtb supports only cold SCF; select restart off, not pin or warm',source)
+            & call env%error(gx_restart_error,source)
          set%gxtb=.true.
          call env%checkpoint('Invalid --gxtb command line')
       end if
@@ -629,6 +633,32 @@ contains
       if (gx%enabled) env%strict=.true.
       call read_userdata(xcontrol, env, mol)
 
+      ! Preflight known task/backend/boundary limits before calculator setup.
+      backend = cap_other
+      if (gx%enabled) then
+         backend = cap_gxtb
+      else if (.not.tblite_backend) then
+         select case (set%mode_extrun)
+         case (p_ext_gfnff)
+            backend = cap_gfnff
+         case (p_ext_xtb, p_ext_eht)
+            select case (set%gfn_method)
+            case (0); backend = cap_gfn0
+            case (1); backend = cap_gfn1
+            case (2); backend = cap_gfn2
+            end select
+         end select
+      end if
+      lruntyp_flag = landscape_runtyp_flag(set%runtyp)
+      capability_message = capability_rejection(backend, lruntyp_flag, mol%npbc > 0, &
+         & landscape_is_suite_run(set%runtyp, landscape_native_engine), &
+         & set%runtyp == p_run_lts .and. landscape_ts_method_is_band(ltset%method), &
+         & fixset%n > 0, landscape_native_engine == p_engine_pbc_lbfgs)
+      if (len(capability_message) > 0) then
+         call env%error(capability_message, source)
+         call env%checkpoint('Unsupported task/backend/boundary combination')
+      end if
+
       ! Dispatch before the native converter, calculator and restart setup.
       if (gx%enabled) then
          block
@@ -725,25 +755,6 @@ contains
       ! `$opt` block is a dead knob for every run type that goes to the suite -
       ! refused instead of ignored (C7 of the redesign).
       if (landscape_is_suite_run(set%runtyp, landscape_native_engine)) then
-         lruntyp_flag = ''
-         select case (set%runtyp)
-         case (p_run_opt)
-            lruntyp_flag = '--opt'
-         case (p_run_ohess)
-            lruntyp_flag = '--ohess'
-         case (p_run_lopt)
-            lruntyp_flag = '--lopt'
-         case (p_run_lscan)
-            lruntyp_flag = '--lscan'
-         case (p_run_lts)
-            lruntyp_flag = '--lts'
-         case (p_run_lirc)
-            lruntyp_flag = '--lirc'
-         case (p_run_lvib)
-            lruntyp_flag = '--lvib'
-         case default
-            lruntyp_flag = ''
-         end select
          if (nscan > 0) then
             call env%error(trim(lruntyp_flag)//" does not execute the xcontrol "//&
                & "$scan block: use --opt --method ancopt to run the native ANCopt "//&
@@ -6038,6 +6049,25 @@ pure function landscape_is_suite_run(runtyp, native_engine) result(yes)
    end select
 
 end function landscape_is_suite_run
+
+!> CLI spelling used in capability diagnostics for an established run type.
+pure function landscape_runtyp_flag(runtyp) result(flag)
+   integer, intent(in) :: runtyp
+   character(len=16) :: flag
+   select case (runtyp)
+   case (p_run_scc); flag = '--sp'
+   case (p_run_grad); flag = '--grad'
+   case (p_run_hess); flag = '--hess'
+   case (p_run_opt); flag = '--opt'
+   case (p_run_ohess); flag = '--ohess'
+   case (p_run_lopt); flag = '--lopt'
+   case (p_run_lscan); flag = '--lscan'
+   case (p_run_lts); flag = '--lts'
+   case (p_run_lirc); flag = '--lirc'
+   case (p_run_lvib); flag = '--lvib'
+   case default; flag = ''
+   end select
+end function landscape_runtyp_flag
 
 !> TRUE for the redeployed `--ohess`, the minimisation **followed by** the
 !> frequency analysis.

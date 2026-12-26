@@ -102,6 +102,7 @@ end subroutine citation
 
 subroutine help(iunit, topic, status, values_only, detail_topic)
    use xtb_features, only : get_xtb_feature
+   use xtb_prog_capabilities, only : write_capability_guide
    !> Write the `--help` page, the full text of one option, one category of
    !> the grouped index, or (with `values_only`) the machine readable value
    !> table of the `--help-values` flag.
@@ -1829,41 +1830,11 @@ contains
       end select
    end function method_reads_band
 
-   !> Method and boundary-condition guide from the measured capability cases.
+   !> Method and boundary-condition guide generated from runtime capability rules.
    subroutine write_reference_guide(iunit, topic)
       integer, intent(in) :: iunit
       character(len=*), intent(in) :: topic
-      if (topic == 'methods') then
-         write(iunit,'(a)') &
-            'Methods and task compatibility', &
-            'GFN0, GFN1, GFN2 and GFN-FF are distinct Hamiltonians; --method chooses', &
-            'a task engine, not a Hamiltonian. --gxtb is a separate backend, not a', &
-            'GFN selector: it requires an isolated 3D molecule, cold SCF and supported', &
-            'tasks/settings; no periodic systems, solvation, restart, properties or', &
-            'alternate Hamiltonians. See the --gxtb option details for the full limits.', &
-            'Native GFN1/GFN2 optimisation does not support periodic input. GFN-FF can', &
-            'optimise a periodic cell with --opt --method pbc_lbfgs; GFN0 can enter', &
-            'that path but the quartz probe did not converge in its tested budget.', &
-            'For transition states choose --lts --lts-method prfo|bprfo|dimer for a', &
-            'single-ended search, or neb|cineb|autoneb|string|gsm with two endpoints.', &
-            'Examples:', &
-            '  oxtb quartz.coord --gfn ff --opt --method pbc_lbfgs', &
-            '  oxtb molecule.xyz --gxtb --lopt', &
-            '  oxtb --help --lts neb'
-      else
-         write(iunit,'(a)') &
-            'Periodic optimisation', &
-            'Periodic support depends on the Hamiltonian and engine; choosing a', &
-            'different engine does not make every Hamiltonian periodic-capable.', &
-            'GFN1/GFN2 native optimisation refuses periodic input. Landscape methods', &
-            'are not periodic optimisers. GFN-FF with native --opt and --method', &
-            'pbc_lbfgs converged on the quartz reference probe. GFN0 entered the same', &
-            'path but did not converge within the tested 720 steps; this is not a', &
-            'support or convergence guarantee.', &
-            'g-xTB currently requires isolated 3D molecules and refuses periodic input.', &
-            'Example: oxtb quartz.coord --gfn ff --opt --method pbc_lbfgs', &
-            'For general method boundaries use: oxtb --help --methods'
-      end if
+      call write_capability_guide(iunit, topic)
    end subroutine write_reference_guide
 
    !> The grouped index: preamble, one line per option under its category,
