@@ -6,6 +6,11 @@
 # Only the space separated value syntax is offered: `--gfn 1` is parsed,
 # `--gfn=1` is silently ignored by the program.
 
+complete -c oxtb -n 'contains -- (commandline -opc)[-1] --help -h' -f -a 'runtypes suite levels minimisation scan saddle band irc frequencies hamiltonian electronic external solvation analysis output workflow performance'
+complete -c oxtb -n 'contains -- (commandline -opc)[-1] --help -h' -l all
+complete -c oxtb -n 'contains -- (commandline -opc)[-1] --help -h' -l methods
+complete -c oxtb -n 'contains -- (commandline -opc)[-1] --help -h' -l periodic
+complete -c oxtb -n 'test (commandline -opc)[-1] = --lts; and contains -- (commandline -opc)[-2] --help -h' -x -a 'prfo bprfo dimer neb cineb autoneb string gsm'
 complete -c oxtb -l scc -d 'single point calculation'
 complete -c oxtb -l sp -d 'single point calculation'
 complete -c oxtb -l grad -d 'gradient calculation'

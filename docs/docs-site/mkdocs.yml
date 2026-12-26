@@ -79,6 +79,7 @@ nav:
           - Output and machine-readable: cli/output.md
           - Input, workflow and diagnostics: cli/workflow.md
           - Performance and machine settings: cli/performance.md
+      - Capabilities and limits: reference/capabilities.md
       - JSON output (--ljson): reference/ljson.md
       - Output files: reference/files.md
   - Method notes:

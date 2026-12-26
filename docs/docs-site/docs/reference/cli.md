@@ -2,7 +2,7 @@
 
 The command-line reference on this site is **generated from the program
 itself**.  There is no hand-written option table: the reference is built from
-the option table that `oxtb --help` prints, which lives in `src/xhelp.f90`, so
+the option table that `oxtb --help --all` prints, which lives in `src/xhelp.f90`, so
 the pages are the program's own table.  An option that exists but does nothing
 yet says so on its page (`--siman`, `--gmd`, `--lvib-odlr`).
 
@@ -21,19 +21,25 @@ produce; the site gate (`docs/docs-site/tools/check_site.py`) and CI use it.
 ## How the reference is organised
 
 The option table is grouped into 17 categories, one page each; the grouped
-index is printed by `oxtb --help` and a single category by
+index is printed by `oxtb --help --all` and a single category by
 `oxtb --help <CATEGORY>` (for example `oxtb --help saddle`).  The same category
 keys are the page names:
 
 **[Open the generated reference](../cli/index.md)** - it lists every option, its
 argument placeholders and its full help text, grouped by category.
 
-To read one option on the terminal:
+For [capabilities and limits](capabilities.md), check the method and task together.
+On the terminal, start with the flag you would use for the calculation:
 
 ```bash
 oxtb --help --lirc-method          # the full text of one option
 oxtb --help irc                    # one whole category
-oxtb --help                        # the grouped index of all 17 categories
+oxtb --help                        # concise overview
+oxtb --help --opt                  # optimization guide
+oxtb --help --lts neb              # just the NEB method
+oxtb --help --methods              # choosing a calculator
+oxtb --help --periodic             # periodic systems
+oxtb --help --all                  # the grouped index of all 17 categories
 ```
 
 !!! note "Generated pages are not committed"

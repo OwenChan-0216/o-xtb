@@ -148,7 +148,7 @@ use tblite library as implementation for xTB
 \fB\-\-help\-values\fP
 .RS 4
 print the legal value set of every documented option as a stable,
-line\-oriented table, one record per option in the order of \f(CR\-\-help\fP: a
+line\-oriented table, one record per option in the order of \f(CR\-\-help \-\-all\fP: a
 category key, the spelling line of \f(CR\-\-help\fP (a token that starts with a
 dash is an option spelling, any other token is its argument placeholder)
 and the space separated legal value set, empty when the option has none,
@@ -1617,7 +1617,12 @@ turns all warnings into hard errors
 .sp
 \fB\-h, \-\-help\fP
 .RS 4
-show help page
+Show a short overview. Use \f(CRoxtb \-\-help \-\-all\fP for the full index,
+\f(CRoxtb \-\-help \-\-opt\fP for a task guide, \f(CRoxtb \-\-help \-\-lts neb\fP for one
+saddle\-search method or \f(CRoxtb \-\-help \-\-method\fP for an option description.
+See \f(CRoxtb \-\-help \-\-methods\fP and \f(CRoxtb \-\-help \-\-periodic\fP for calculator
+and boundary\-condition limits. Existing category names still work.
+Help topics are not calculation options. No geometry is required.
 .RE
 .sp
 \fB\-\-cut\fP
@@ -1730,7 +1735,7 @@ workaround is \f(CRexport OMP_STACKSIZE=512M\fP, or a larger process stack limit
 as \f(CRulimit \-s 65536\fP; it was verified at 290 and 500 atoms and with the official
 6.7.1 binary, where the parallel run then reproduces the serial energy. A fixed
 generous value is enough, because the requirement grows with the atom count;
-\fB\-\-help\fP suggests \f(CRexport OMP_STACKSIZE=4G\fP.
+The full index (\f(CRoxtb \-\-help \-\-all\fP) suggests \f(CRexport OMP_STACKSIZE=4G\fP.
 .SH "SHELL COMPLETION"
 .sp
 The source tree ships three completion scripts in \f(CRcompletions/\fP: \f(CRoxtb.bash\fP

@@ -283,6 +283,17 @@ _oxtb()
     if [ "${COMP_CWORD}" -gt 0 ]; then
         prev=${COMP_WORDS[COMP_CWORD-1]}
     fi
+    if [[ $prev == --help || $prev == -h ]]; then
+        COMPREPLY=( $(compgen -W "$_oxtb_spellings --all --methods --periodic runtypes suite levels minimisation scan saddle band irc frequencies hamiltonian electronic external solvation analysis output workflow performance" -- "$cur") )
+        return 0
+    fi
+    if [[ $prev == --lts && $COMP_CWORD -ge 3 ]]; then
+        case ${COMP_WORDS[COMP_CWORD-2]} in
+        --help|-h)
+            COMPREPLY=( $(compgen -W "prfo bprfo dimer neb cineb autoneb string gsm" -- "$cur") )
+            return 0 ;;
+        esac
+    fi
     case $prev in
     -o|--opt)
         COMPREPLY=( $(compgen -W 'crude sloppy loose lax normal tight verytight vtight extreme superloose' -- "$cur") )

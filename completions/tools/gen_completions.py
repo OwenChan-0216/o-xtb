@@ -241,6 +241,19 @@ def bash_arms(entries, kind):
     return arms
 
 
+# These are topics, not top-level flags. Reuse the parser's saddle value list.
+HELP_TOPICS = '--all --methods --periodic'
+
+
+def help_categories(entries):
+    return ' '.join(dict.fromkeys(entry[0] for entry in entries))
+
+
+def saddle_methods(entries):
+    return ' '.join(next(values for _, flags, _, values, _, _ in entries
+                         if '--lts-method' in flags))
+
+
 def render_bash(entries, spellings):
     out = [
         "# bash completion for oxtb(1).",
@@ -275,6 +288,19 @@ def render_bash(entries, spellings):
     out.append("    if [ \"${COMP_CWORD}\" -gt 0 ]; then")
     out.append("        prev=${COMP_WORDS[COMP_CWORD-1]}")
     out.append("    fi")
+    out.extend([
+        '    if [[ $prev == --help || $prev == -h ]]; then',
+        '        COMPREPLY=( $(compgen -W "$_oxtb_spellings ' + HELP_TOPICS + ' ' + help_categories(entries) + '" -- "$cur") )',
+        '        return 0',
+        '    fi',
+        '    if [[ $prev == --lts && $COMP_CWORD -ge 3 ]]; then',
+        '        case ${COMP_WORDS[COMP_CWORD-2]} in',
+        '        --help|-h)',
+        '            COMPREPLY=( $(compgen -W "' + saddle_methods(entries) + '" -- "$cur") )',
+        '            return 0 ;;',
+        '        esac',
+        '    fi',
+    ])
     out.append("    case $prev in")
     for flags, values in bash_arms(entries, CLASS_VALUES):
         out.append("    %s)" % "|".join(flags))
@@ -340,6 +366,14 @@ def render_zsh(entries):
         "",
         "_oxtb()",
         "{",
+        '    if [[ $words[CURRENT-1] == --help || $words[CURRENT-1] == -h ]]; then',
+        '        compadd -- ' + HELP_TOPICS + ' ' + help_categories(entries) + ' ' + ' '.join(all_spellings(entries)),
+        '        return',
+        '    fi',
+        '    if (( CURRENT >= 4 )) && [[ $words[CURRENT-1] == --lts && ( $words[CURRENT-2] == --help || $words[CURRENT-2] == -h ) ]]; then',
+        '        compadd -- ' + saddle_methods(entries),
+        '        return',
+        '    fi',
         "    local -a _oxtb_specs",
         "    _oxtb_specs=(",
     ]
@@ -364,6 +398,10 @@ def render_fish(entries):
         "# `--gfn=1` is silently ignored by the program.",
         "",
     ]
+    out.append("complete -c oxtb -n 'contains -- (commandline -opc)[-1] --help -h' -f -a '" + help_categories(entries) + "'")
+    for topic in HELP_TOPICS.split():
+        out.append("complete -c oxtb -n 'contains -- (commandline -opc)[-1] --help -h' -l " + topic[2:])
+    out.append("complete -c oxtb -n 'test (commandline -opc)[-1] = --lts; and contains -- (commandline -opc)[-2] --help -h' -x -a '" + saddle_methods(entries) + "'")
     for _category, flags, summary, values, kind, _optional in entries:
         for flag in flags:
             if flag.startswith("--"):

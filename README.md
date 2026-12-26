@@ -284,16 +284,18 @@ with four points back down the coordinate and writes nine frames to
 
 ## Command line
 
-`oxtb --help` prints a grouped index of every option in 17 categories
-(`runtypes`, `suite`, `levels`, `minimisation`, `scan`, `saddle`, `band`,
-`irc`, `frequencies`, `hamiltonian`, `electronic`, `external`, `solvation`,
-`analysis`, `output`, `workflow`, `performance`).  The full text of one option
-and one whole category are reachable too:
+Start with `oxtb --help`, then put the flag you want to explore after
+`--help`. No geometry is needed. See the [capability matrix](docs/docs-site/docs/reference/capabilities.md)
+for method, periodicity, constraint and property limits.
 
 ```bash
-oxtb --help              # the grouped index
+oxtb --help              # concise overview
+oxtb --help --opt        # optimization guide
+oxtb --help --lts neb    # NEB settings and example
 oxtb --help --method     # full text of one option
-oxtb --help suite        # one category
+oxtb --help --periodic   # periodic capabilities
+oxtb --help suite        # one category (existing syntax)
+oxtb --help --all        # full index of all 17 categories
 ```
 
 An unknown topic exits 1 with an error that names the category keys.  Colour

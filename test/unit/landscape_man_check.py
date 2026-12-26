@@ -137,6 +137,9 @@ def man_reverse_tokens(text):
     """
     tokens = set()
     for line in text.splitlines():
+        # These are arguments to --help, never standalone parser flags.
+        # Keep checking any occurrence outside that exact context.
+        line = re.sub(r'--help\s+--(?:all|methods|periodic)(?![\w-])', '--help', line)
         found = FLAG.findall(line)
         if ENTRY.match(line):
             tokens.update(found)
