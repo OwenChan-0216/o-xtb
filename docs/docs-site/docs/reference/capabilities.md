@@ -1,7 +1,8 @@
 # Capabilities and limits
 
 Use `oxtb --help --methods` to choose a calculator and `oxtb --help --periodic`
-to check the boundary conditions. A flag being accepted is not proof that a method
+to check the boundary conditions. See [CLI dispatch and compatibility](dispatch.md)
+for the distinction between native and Landscape task routes. A flag being accepted is not proof that a method
 converges or that every backend/task combination works. Status labels mean:
 
 - **Verified** — covered by a named repository test or a reproducible run below.
