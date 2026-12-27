@@ -9,7 +9,7 @@ module xtb_gxtb_matrices
    use xtb_gxtb_integrals, only : gxtb_shell_pair
    implicit none
    private
-   public :: gxtb_moments, build_gxtb_moments
+   public :: gxtb_moments, build_gxtb_moments, moments_tangent
 
    !> SCF overlap (dimensionless), dipoles (bohr) and traceless quadrupoles
    !> (bohr^2, xx xy yy xz yz zz). The first AO determines the moment origin.
@@ -81,6 +81,72 @@ subroutine build_gxtb_moments(env,basis,xyz,moments,s_h0)
    call average_overlap(moments%s)
    if (present(s_h0)) call average_overlap(s_h0)
 end subroutine build_gxtb_moments
+
+!> Directional derivative of the full AO moment matrices for coordinate direction
+!> dx and per-atom effective SCF-basis charge variation dqeff. Shell-pair
+!> derivatives follow the ordered-pair convention of axtb 296b286 tangent.rs.
+subroutine moments_tangent(env,basis,xyz,dx,dqeff,dints)
+   type(TEnvironment), intent(inout) :: env
+   type(gxtb_basis), intent(in) :: basis
+   real(wp), intent(in) :: xyz(:,:),dx(:,:),dqeff(:)
+   type(gxtb_moments), intent(out) :: dints
+   integer :: i,j,a,b,ia,ib,ni,nj,k,n,stat
+   real(wp) :: vec(3),block(10,7,7),dr(10,7,7,3),dqi(10,7,7),dqj(10,7,7)
+   logical :: failed
+
+   n=basis%nao
+   if (n<=0.or.any(shape(xyz)/=[3,basis%nat]).or.any(shape(dx)/=[3,basis%nat]) &
+      & .or.size(dqeff)/=basis%nat.or..not.all(ieee_is_finite(xyz)) &
+      & .or..not.all(ieee_is_finite(dx)).or..not.all(ieee_is_finite(dqeff))) then
+      call env%error('Invalid moment tangent inputs','moments_tangent')
+      return
+   end if
+   allocate(dints%s(n,n),dints%dipole(n,n,3),dints%quadrupole(n,n,6),stat=stat)
+   if (stat/=0) then
+      call env%error('Cannot allocate g-xTB moment tangents','moments_tangent')
+      return
+   end if
+   dints%s=0.0_wp
+   dints%dipole=0.0_wp
+   dints%quadrupole=0.0_wp
+   do b=1,basis%nat
+      do a=1,basis%nat
+         vec=xyz(:,a)-xyz(:,b)
+         if (dot_product(vec,vec)>basis%cutoff**2) cycle
+         do j=basis%first_shell(b),basis%first_shell(b+1)-1
+            ib=basis%first_ao(j)
+            nj=basis%first_ao(j+1)-ib
+            do i=basis%first_shell(a),basis%first_shell(a+1)-1
+               ia=basis%first_ao(i)
+               ni=basis%first_ao(i+1)-ia
+               call gxtb_shell_pair(env,basis%scf(i),basis%scf(j),vec,block,dr,dqi,dqj)
+               call env%check(failed)
+               if (failed) return
+               dints%s(ia:ia+ni-1,ib:ib+nj-1)= &
+                  & dr(1,:ni,:nj,1)*(dx(1,a)-dx(1,b)) &
+                  & +dr(1,:ni,:nj,2)*(dx(2,a)-dx(2,b)) &
+                  & +dr(1,:ni,:nj,3)*(dx(3,a)-dx(3,b)) &
+                  & +dqi(1,:ni,:nj)*dqeff(a)+dqj(1,:ni,:nj)*dqeff(b)
+               do k=1,3
+                  dints%dipole(ia:ia+ni-1,ib:ib+nj-1,k)= &
+                     & dr(1+k,:ni,:nj,1)*(dx(1,a)-dx(1,b)) &
+                     & +dr(1+k,:ni,:nj,2)*(dx(2,a)-dx(2,b)) &
+                     & +dr(1+k,:ni,:nj,3)*(dx(3,a)-dx(3,b)) &
+                     & +dqi(1+k,:ni,:nj)*dqeff(a)+dqj(1+k,:ni,:nj)*dqeff(b)
+               end do
+               do k=1,6
+                  dints%quadrupole(ia:ia+ni-1,ib:ib+nj-1,k)= &
+                     & dr(4+k,:ni,:nj,1)*(dx(1,a)-dx(1,b)) &
+                     & +dr(4+k,:ni,:nj,2)*(dx(2,a)-dx(2,b)) &
+                     & +dr(4+k,:ni,:nj,3)*(dx(3,a)-dx(3,b)) &
+                     & +dqi(4+k,:ni,:nj)*dqeff(a)+dqj(4+k,:ni,:nj)*dqeff(b)
+               end do
+            end do
+         end do
+      end do
+   end do
+   call average_overlap(dints%s)
+end subroutine moments_tangent
 
 pure subroutine average_overlap(s)
    real(wp), intent(inout) :: s(:,:)

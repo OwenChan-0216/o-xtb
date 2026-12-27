@@ -15,7 +15,7 @@ module xtb_gxtb_geometry
       & increment, rep_alpha, rep_cn, ipea_cn, hubbard_cn, aes_dip_scale
    implicit none
    private
-   public :: gxtb_geometry, prepare_gxtb_geometry, geometry_gradient, solve_gxtb_charges
+   public :: gxtb_geometry, prepare_gxtb_geometry, geometry_gradient, geometry_tangent, solve_gxtb_charges
    real(wp), parameter :: rootpi=sqrt(pi), self=sqrt(2.0_wp/pi)
 
    !> Fixed-geometry EEQ-BC solution. CNs are dimensionless, q and qloc in e,
@@ -257,4 +257,91 @@ subroutine geometry_gradient(env,g,wq,wc,wb,grad)
       end do
    end associate
 end subroutine
+
+!> Exact forward derivative of the prepared CN and EEQ-BC geometry response.
+!> dx is a Cartesian direction in bohr; outputs are directional derivatives
+!> of the main CN, basis CN and EEQ charges (dimensionless / e).
+subroutine geometry_tangent(env,g,dx,dcn,dbcn,dq)
+   type(TEnvironment), intent(inout) :: env
+   type(gxtb_geometry), intent(in) :: g
+   real(wp), intent(in) :: dx(:,:)
+   real(wp), intent(out) :: dcn(:),dbcn(:),dq(:)
+   real(wp), allocatable :: da(:,:),dcap(:,:),rhs(:),sol(:,:)
+   real(wp), allocatable :: dqloc(:),dw(:),dxx(:),dbc(:)
+   real(wp) :: v(3),r,dr,c(3),dc(3),den,p,dp,dsigma,sigma,t,gauss,kern,dkern
+   integer :: n,m,i,j,info
+
+   dcn=0.0_wp
+   dbcn=0.0_wp
+   dq=0.0_wp
+   if (.not.allocated(g%q)) then
+      call env%error('Missing EEQ-BC solution','geometry_tangent')
+      return
+   end if
+   n=size(g%q)
+   m=n+1
+   if (size(dcn)/=n.or.size(dbcn)/=n.or.size(dq)/=n.or.any(shape(dx)/=[3,n]) &
+      & .or..not.all(ieee_is_finite(dx))) then
+      call env%error('Invalid geometry tangent inputs','geometry_tangent')
+      return
+   end if
+   allocate(da(n,n),dcap(n,n),rhs(m),sol(m,1),dqloc(n),dw(n),dxx(n),dbc(n))
+   dbc=0.0_wp
+   da=0.0_wp
+   dcap=0.0_wp
+   dqloc=0.0_wp
+   do i=1,n
+      do j=1,i-1
+         v=g%xyz(:,i)-g%xyz(:,j)
+         r=norm2(v)
+         dr=dot_product(v/r,dx(:,i)-dx(:,j))
+         call count_pair(g%z(i),g%z(j),r,c,dc)
+         dcn(i)=dcn(i)+dc(1)*dr
+         dcn(j)=dcn(j)+dc(1)*dr
+         dbcn(i)=dbcn(i)+dc(2)*dr
+         dbcn(j)=dbcn(j)+dc(2)*dr
+         dbc([i,j])=dbc([i,j])+dc(3)*dr
+         den=(pauling_en(g%z(j))-pauling_en(g%z(i)))/3.98_wp
+         dqloc(i)=dqloc(i)+den*dc(3)*dr
+         dqloc(j)=dqloc(j)-den*dc(3)*dr
+         call capacitance(g%z(i),g%z(j),r,p,dp)
+         dcap(i,i)=dcap(i,i)+dp*dr
+         dcap(j,j)=dcap(j,j)+dp*dr
+         dcap(i,j)=-dp*dr
+         dcap(j,i)=dcap(i,j)
+      end do
+   end do
+   ! The EEQ width and electronegativity use the third (BC) count,
+   ! not the second count used in the contracted basis.
+   dw=g%dw*dbc
+   dxx=eeqbc_kcnchi(g%z)*dbc+eeqbc_kqchi(g%z)*dqloc
+   do i=1,n
+      da(i,i)=(-self/g%width(i)**2*dw(i))*g%cap(i,i)+g%h(i)*dcap(i,i)
+      rhs(i)=sum(dcap(i,:)*g%x)+dot_product(g%cap(i,:),dxx)
+      do j=1,n
+         if (j==i) cycle
+         v=g%xyz(:,i)-g%xyz(:,j)
+         r=norm2(v)
+         dr=dot_product(v/r,dx(:,i)-dx(:,j))
+         sigma=hypot(g%width(i),g%width(j))
+         dsigma=(g%width(i)*dw(i)+g%width(j)*dw(j))/sigma
+         t=r/sigma
+         gauss=2.0_wp*exp(-t*t)/rootpi
+         kern=erf(t)/r
+         dkern=(gauss/sigma-kern)*dr/r-gauss*dsigma/sigma**2
+         da(i,j)=dcap(i,j)*kern+g%cap(i,j)*dkern
+      end do
+   end do
+   do i=1,n
+      rhs(i)=rhs(i)-dot_product(da(i,:n),g%q(:n))
+   end do
+   rhs(m)=0.0_wp
+   sol(:,1)=rhs
+   call lapack_getrs('N',m,1,g%lu,m,g%piv,sol,m,info)
+   if (info/=0.or..not.all(ieee_is_finite(sol))) then
+      call env%error('EEQ-BC tangent solve failed','geometry_tangent')
+      return
+   end if
+   dq=sol(:n,1)
+end subroutine geometry_tangent
 end module xtb_gxtb_geometry

@@ -201,13 +201,18 @@ subroutine dispersion_terms(z,xyz,q,e,potential,grad)
 end subroutine
 
 !> Directional derivative of the atomic charge potential dE/dq in Eh/e.
-!> Geometry and revD4 coordination are held fixed; dq is in elementary
-!> charges and dpot is the charge-Hessian product in Eh/e^2.
-subroutine dispersion_kernel(z,xyz,q,dq,dpot)
+!> dq is in e per perturbation unit. For a geometry tangent also supply
+!> dx (bohr per unit); include the independent revD4 CN and radial response.
+!> Optional potential is the unperturbed two-body potential. ATM uses
+!> neutral charges and contributes neither to this potential nor its tangent.
+subroutine dispersion_kernel(z,xyz,q,dq,dpot,dx,potential)
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),q(:),dq(:)
    real(wp), intent(out) :: dpot(:)
-   real(wp), allocatable :: r2(:,:),cn(:),r4(:),val(:),dv(:),d2v(:)
+   real(wp), optional, intent(in) :: dx(:,:)
+   real(wp), optional, intent(out) :: potential(:)
+   real(wp), allocatable :: r2(:,:),cn(:),r4(:),val(:),dv(:),d2v(:),dcn(:)
+   real(wp) :: dr,dre,dsix,arg
    real(wp) :: rc,x,r,rho,re,kij,prod(23),six
    real(wp) :: si(23),sj(23),di(23),dj(23)
    integer :: i,j,k,n
@@ -216,6 +221,8 @@ subroutine dispersion_kernel(z,xyz,q,dq,dpot)
    r2=0.0_wp
    cn=0.0_wp
    dpot=0.0_wp
+   if (present(potential)) potential=0.0_wp
+   if (present(dx)) allocate(dcn(n),source=0.0_wp)
    do i=1,n
       val(i)=charge(z(i),q(i))
       k=4*(z(i)-1)
@@ -229,6 +236,11 @@ subroutine dispersion_kernel(z,xyz,q,dq,dpot)
          rc=d4_rcov(z(i))+d4_rcov(z(j))
          x=0.5_wp*(1+erf(-7.5_wp*(sqrt(r2(i,j))-rc)/rc))
          cn([i,j])=cn([i,j])+x
+         if (present(dx)) then
+            r=sqrt(r2(i,j))
+            dr=dot_product(xyz(:,i)-xyz(:,j),dx(:,i)-dx(:,j))/r
+            dcn([i,j])=dcn([i,j])-dr*7.5_wp*exp(-(7.5_wp*(r-rc)/rc)**2)/(rc*sqrt(pi))
+         end if
       end do
    end do
    do i=1,n
@@ -244,6 +256,18 @@ subroutine dispersion_kernel(z,xyz,q,dq,dpot)
          six=kij/(r+re)**6
          dpot(i)=dpot(i)-six*(d2v(i)*val(j)*dq(i)+dv(i)*dv(j)*dq(j))
          dpot(j)=dpot(j)-six*(d2v(j)*val(i)*dq(j)+dv(j)*dv(i)*dq(i))
+         if (present(potential)) then
+            potential(i)=potential(i)-six*dv(i)*val(j)
+            potential(j)=potential(j)-six*dv(j)*val(i)
+         end if
+         if (present(dx)) then
+            dr=dot_product(xyz(:,i)-xyz(:,j),dx(:,i)-dx(:,j))/r
+            arg=0.5395219242_wp*(r-0.654_wp*rho)
+            dre=-8.5302496868_wp*0.5395219242_wp*exp(-arg*arg)/sqrt(pi)
+            dsix=quad(di*sj*dcn(i)+si*dj*dcn(j))/(r+re)**6-6*six*(1+dre)*dr/(r+re)
+            dpot(i)=dpot(i)-dsix*dv(i)*val(j)
+            dpot(j)=dpot(j)-dsix*dv(j)*val(i)
+         end if
       end do
    end do
 end subroutine

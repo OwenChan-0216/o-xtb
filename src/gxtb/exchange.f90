@@ -11,7 +11,7 @@ module xtb_gxtb_exchange
       & fock_cscale,fock_crad,onecx,pg_fock_kq
    implicit none
    private
-   public :: exchange_terms, exchange_kernel
+   public :: exchange_terms, exchange_kernel, exchange_tangent
 contains
 
 !> Evaluate exchange and bond order in Eh, given Mulliken shell charges from
@@ -129,6 +129,124 @@ subroutine exchange_kernel(z,xyz,b,s,q,p,m,dq,dp,dm,dfp,dfm)
       end do
    end do
 end subroutine
+
+!> Exact geometry directional derivative of both exchange Fock slots at fixed P/M.
+!> Includes overlap, shell charge, MFX kernel and bond-order kernel changes;
+!> coefficient formulas follow axtb 296b286 exchange.rs.
+subroutine exchange_tangent(z,xyz,b,s,q,p,m,dx,ds,dq,dfp,dfm)
+   integer, intent(in) :: z(:)
+   real(wp), intent(in) :: xyz(:,:),s(:,:),q(:),p(:,:),m(:,:),dx(:,:),ds(:,:),dq(:)
+   type(gxtb_basis), intent(in) :: b
+   real(wp), intent(out) :: dfp(:,:,:),dfm(:,:,:)
+   real(wp), allocatable :: gx(:,:),bo(:,:),lam(:,:),dg(:,:),db(:,:)
+   real(wp), allocatable :: vqp(:),vqm(:),dvqp(:),dvqm(:)
+   real(wp) :: dr
+   integer :: i,j,a,c,n
+   n=b%nao
+   allocate(vqp(b%nsh),vqm(b%nsh),dvqp(b%nsh),dvqm(b%nsh))
+   call exchange_coefficients(z,xyz,b,gx,bo,lam,.true.,dg,db)
+   do i=1,b%nsh
+      a=b%shell_atom(i)
+      do j=1,b%nsh
+         c=b%shell_atom(j)
+         if (a==c) then
+            dg(i,j)=0.0_wp
+         else
+            dr=dot_product(xyz(:,a)-xyz(:,c),dx(:,a)-dx(:,c))/norm2(xyz(:,a)-xyz(:,c))
+            dg(i,j)=dg(i,j)*dr
+         end if
+      end do
+   end do
+   do i=1,b%nat
+      do j=1,b%nat
+         if (i==j) then
+            db(i,j)=0.0_wp
+         else
+            dr=dot_product(xyz(:,i)-xyz(:,j),dx(:,i)-dx(:,j))/norm2(xyz(:,i)-xyz(:,j))
+            db(i,j)=db(i,j)*dr
+         end if
+      end do
+   end do
+   call channel_geometry_direction(b,s,p,q,gx,bo,lam,dg,db,dq,ds,dfp,vqp,dvqp)
+   call channel_geometry_direction(b,s,m,q,gx,bo,lam,dg,db,dq,ds,dfm,vqm,dvqm)
+   do i=1,n
+      do j=1,n
+         dfp(i,j,1)=dfp(i,j,1)-0.5_wp*(ds(i,j)*(vqp(b%ao_shell(i))+vqp(b%ao_shell(j))+ &
+            & vqm(b%ao_shell(i))+vqm(b%ao_shell(j)))+s(i,j)*(dvqp(b%ao_shell(i))+ &
+            & dvqp(b%ao_shell(j))+dvqm(b%ao_shell(i))+dvqm(b%ao_shell(j))))
+      end do
+   end do
+end subroutine exchange_tangent
+
+!> Directional derivative of one channel's Fock and shell-charge potential.
+subroutine channel_geometry_direction(b,s,p,q,gx,bo,lam,dg,db,dq,ds,df,vsh,dvsh)
+   type(gxtb_basis), intent(in) :: b
+   real(wp), intent(in) :: s(:,:),p(:,:),q(:),gx(:,:),bo(:,:),lam(:,:),dg(:,:),db(:,:)
+   real(wp), intent(in) :: dq(:),ds(:,:)
+   real(wp), intent(out) :: df(:,:,:),vsh(:),dvsh(:)
+   real(wp), allocatable :: ps(:,:),sps(:,:),dps(:,:),dsps(:,:),baseacc(:,:),dacc(:,:), &
+      & basesacc(:,:),dsacc(:,:),basef2(:,:),tmp(:,:),basefinal(:,:)
+   real(wp) :: k1,k2,k3,ki,kj,dl,dr,dk1,dk2,dk3
+   real(wp) :: x1,x2,x3,x4,y1,y2,y3,y4
+   integer :: i,j,h,k,a,c,l,n
+   n=b%nao
+   allocate(ps(n,n),sps(n,n),dps(n,n),dsps(n,n),baseacc(n,n),dacc(n,n),basesacc(n,n), &
+      & dsacc(n,n),basef2(n,n),tmp(n,n),basefinal(n,n))
+   call mctc_gemm(p,s,ps)
+   call mctc_gemm(s,ps,sps)
+   call mctc_gemm(p,ds,dps)
+   call mctc_gemm(ds,ps,dsps)
+   call mctc_gemm(s,dps,dsps,beta=1.0_wp)
+   df=0.0_wp; vsh=0.0_wp; dvsh=0.0_wp
+   baseacc=0.0_wp; dacc=0.0_wp; basesacc=0.0_wp; dsacc=0.0_wp
+   basef2=0.0_wp
+   do j=1,n
+      k=b%ao_shell(j); c=b%shell_atom(k); kj=pg_fock_kq(b%scf(k)%l+1)
+      do i=1,n
+         h=b%ao_shell(i); a=b%shell_atom(h); l=b%scf(h)%l; ki=pg_fock_kq(l+1)
+         x1=ps(i,j)*ps(j,i); x2=p(i,j)*sps(i,j); x3=ps(i,j)**2
+         x4=p(i,i)*sps(j,j)+ps(i,i)*ps(j,j)
+         y1=dps(i,j)*ps(j,i)+ps(i,j)*dps(j,i)
+         y2=p(i,j)*dsps(i,j)
+         y3=2*ps(i,j)*dps(i,j)
+         y4=p(i,i)*dsps(j,j)+dps(i,i)*ps(j,j)+ps(i,i)*dps(j,j)
+         df(i,j,2)=db(a,c)*ps(j,i)+bo(a,c)*dps(j,i)
+         basef2(i,j)=bo(a,c)*ps(j,i)
+         dl=-lam(h,k)/16; dr=0.0_wp
+         if (h==k.and.l>0) dr=lam(h,k)/(8*(2*l+1))
+         k3=dl*(1-0.5_wp*(ki*q(h)+kj*q(k)))
+         dk3=-0.5_wp*dl*(ki*dq(h)+kj*dq(k))
+         k1=gx(h,k)+dr*(1-ki*q(h)); dk1=dg(h,k)-dr*ki*dq(h)
+         k2=k1+k3; dk2=dk1+dk3
+         vsh(h)=vsh(h)-ki*(dr*(x1+x2)+0.5_wp*dl*(x2+x3+x4))
+         vsh(k)=vsh(k)-kj*0.5_wp*dl*(x2+x3+x4)
+         dvsh(h)=dvsh(h)-ki*(dr*(y1+y2)+0.5_wp*dl*(y2+y3+y4))
+         dvsh(k)=dvsh(k)-kj*0.5_wp*dl*(y2+y3+y4)
+         df(i,j,1)=df(i,j,1)+dk2*sps(i,j)+k2*dsps(i,j)
+         df(i,i,1)=df(i,i,1)+dk3*sps(j,j)+k3*dsps(j,j)
+         baseacc(i,j)=baseacc(i,j)+2*(k1*ps(j,i)+k3*ps(i,j))
+         dacc(i,j)=dacc(i,j)+2*(dk1*ps(j,i)+k1*dps(j,i)+dk3*ps(i,j)+k3*dps(i,j))
+         baseacc(i,i)=baseacc(i,i)+2*k3*ps(j,j)
+         dacc(i,i)=dacc(i,i)+2*(dk3*ps(j,j)+k3*dps(j,j))
+         basesacc(i,j)=basesacc(i,j)+k2*p(i,j)
+         basesacc(j,j)=basesacc(j,j)+k3*p(i,i)
+         dsacc(i,j)=dsacc(i,j)+dk2*p(i,j)
+         dsacc(j,j)=dsacc(j,j)+dk3*p(i,i)
+      end do
+   end do
+   ! Adjoint of PS contributes baseacc*S, not S*baseacc*S.
+   call mctc_gemm(dacc,s,df(:,:,1),beta=1.0_wp)
+   call mctc_gemm(baseacc,ds,df(:,:,1),beta=1.0_wp)
+   call mctc_gemm(s,basesacc,basefinal)
+   call mctc_gemm(ds,basesacc,tmp)
+   call mctc_gemm(s,dsacc,tmp,beta=1.0_wp)
+   call mctc_gemm(tmp,s,df(:,:,1),beta=1.0_wp)
+   call mctc_gemm(basefinal,ds,df(:,:,1),beta=1.0_wp)
+   call mctc_gemm(df(:,:,2),s,tmp)
+   call mctc_gemm(basef2,ds,tmp,beta=1.0_wp)
+   df(:,:,2)=0.5_wp*(tmp+transpose(tmp))
+   df(:,:,1)=0.5_wp*(df(:,:,1)+transpose(df(:,:,1)))
+end subroutine channel_geometry_direction
 
 !> Linearize one channel's Fock and shell-charge potential at fixed geometry.
 subroutine channel_direction(b,s,p,q,gx,bo,lam,dq,dp,df,ddq)

@@ -14,7 +14,7 @@ module xtb_gxtb_h0
       & pg_h0_shpoly2,pg_h0_kshell,h0_dip_scale,acp_n,acp_l,acp_exp,acp_level
    implicit none
    private
-   public :: one_electron,h0_response
+   public :: one_electron,one_electron_tangent,h0_response
    !> Geometry derivatives of Tr(P H0), in Eh/bohr and Eh per CN or
    !> effective charge; aniso is the dipole potential in Eh/bohr.
    type :: h0_response
@@ -281,6 +281,159 @@ subroutine one_electron(env,z,xyz,cn,b,ints,h,p,dip,response)
       end do
    end do
 end subroutine
+
+!> Directional derivative of all three one-electron slots (Eh/bohr along dx).
+!> dqs/dqh are effective-charge directions; dints contains the corresponding
+!> SCF-basis moment direction, including its moving-origin contribution. The
+!> local-block and low-rank ACP derivative organization follows axtb
+!> 296b286, crates/gxtb/src/tangent.rs (Froitzheim et al., 2025).
+subroutine one_electron_tangent(env,z,xyz,cn,b,ints,dx,dcn,dqs,dqh,dints,dh)
+   type(TEnvironment), intent(inout) :: env
+   integer, intent(in) :: z(:)
+   real(wp), intent(in) :: xyz(:,:),cn(:),dx(:,:),dcn(:),dqs(:),dqh(:)
+   type(gxtb_basis), intent(in) :: b
+   type(gxtb_moments), intent(in) :: ints,dints
+   real(wp), intent(out) :: dh(:,:,:)
+   type(gxtb_cgto) :: proj
+   real(wp) :: block(10,7,7),dr(10,7,7,3),di(10,7,7),dj(10,7,7)
+   real(wp) :: aniso(3,b%nat),daniso(3,b%nat),v(3),dv(3),r,drad,fac,dfac
+   real(wp) :: k(3),pa,pb,dpa,dpb,ks,alpha,raw(7,7),draw(7,7),se(b%nsh),dse(b%nsh)
+   real(wp) :: sp(b%nao,7),dsp(b%nao,7),weight
+   integer :: a,c,i,j,l,m,u,w,ni,nj,t,np,axis
+   logical :: failed
+   dh=0.0_wp
+   if (size(z)/=b%nat.or.any(shape(xyz)/=[3,b%nat]).or.any(shape(dx)/=[3,b%nat]) &
+      & .or.size(cn)/=b%nat.or.size(dcn)/=b%nat.or.size(dqs)/=b%nat.or.size(dqh)/=b%nat &
+      & .or.any(shape(dh)/=[b%nao,b%nao,3]).or..not.allocated(ints%dipole) &
+      & .or..not.allocated(dints%dipole)) then
+      call env%error('Invalid one-electron tangent inputs','one_electron_tangent')
+      return
+   end if
+   aniso=0.0_wp; daniso=0.0_wp
+   ! H0 diagonal self energies, with CN and H0-basis charge effects represented
+   ! by the tabulated self-energy response (the basis charge does not enter it).
+   do i=1,b%nsh
+      a=b%shell_atom(i); t=i-b%first_shell(a)+1
+      se(i)=h0_selfenergy(t,z(a))-cn(a)*h0_selfenergy_cn(t,z(a))
+      dse(i)=-dcn(a)*h0_selfenergy_cn(t,z(a))
+      do u=b%first_ao(i),b%first_ao(i+1)-1
+         dh(u,u,1)=dse(i)
+      end do
+   end do
+   do a=1,b%nat
+      do c=1,a-1
+         v=xyz(:,c)-xyz(:,a); dv=dx(:,c)-dx(:,a); r=norm2(v)
+         if (r<=sqrt(epsilon(r))) then
+            call env%error('Coincident H0 centers','one_electron_tangent'); return
+         end if
+         drad=dot_product(v,dv)/r
+         fac=0.25_wp*(h0_dip_scale(z(a))+h0_dip_scale(z(c))) &
+            & *(1+erf(1.5_wp*(pair_radius(z(a),z(c))-r)))
+         dfac=-0.75_wp*(h0_dip_scale(z(a))+h0_dip_scale(z(c))) &
+            & *exp(-(1.5_wp*(r-pair_radius(z(a),z(c))))**2)/sqrt(pi)*drad
+         aniso(:,a)=aniso(:,a)+fac*v
+         aniso(:,c)=aniso(:,c)-fac*v
+         daniso(:,a)=daniso(:,a)+fac*dv+dfac*v
+         daniso(:,c)=daniso(:,c)-fac*dv-dfac*v
+         if (r>b%cutoff) cycle
+         k=0.0_wp
+         do t=1,3
+            if (h0_diat_scale(t,z(a))==0.0_wp.or.h0_diat_scale(t,z(c))==0.0_wp) cycle
+            k(t)=2.0_wp/(1.0_wp/h0_diat_scale(t,z(a))+1.0_wp/h0_diat_scale(t,z(c)))
+         end do
+         do i=b%first_shell(a),b%first_shell(a+1)-1
+            l=b%h0(i)%l; u=b%first_ao(i); ni=2*l+1
+            pa=1+(2+0.0804696812_wp*r)*r/(radius(z(a))+radius(z(c)))*h0_shpoly2(z(a))*pg_h0_shpoly2(l+1)
+            dpa=(2+2*0.0804696812_wp*r)/(radius(z(a))+radius(z(c)))*h0_shpoly2(z(a))*pg_h0_shpoly2(l+1)*drad
+            do j=b%first_shell(c),b%first_shell(c+1)-1
+               m=b%h0(j)%l; w=b%first_ao(j); nj=2*m+1
+               pb=1+(2+0.0804696812_wp*r)*r/(radius(z(a))+radius(z(c)))*h0_shpoly2(z(c))*pg_h0_shpoly2(m+1)
+               dpb=(2+2*0.0804696812_wp*r)/(radius(z(a))+radius(z(c)))*h0_shpoly2(z(c))*pg_h0_shpoly2(m+1)*drad
+               ks=0.5_wp*(pg_h0_kshell(l+1)+pg_h0_kshell(m+1)); if(l+m==5)ks=1.5_wp*ks
+               call gxtb_shell_pair(env,b%h0(i),b%h0(j),-v,block,dr,di,dj)
+               call env%check(failed); if(failed)return
+               raw(:ni,:nj)=block(1,:ni,:nj)
+               draw(:ni,:nj)=di(1,:ni,:nj)*dqh(a)+dj(1,:ni,:nj)*dqh(c)
+               do axis=1,3
+                  draw(:ni,:nj)=draw(:ni,:nj)-dr(1,:ni,:nj,axis)*dv(axis)
+               end do
+               ! Angular channel scaling depends on the direction of the bond.
+               if(max(l,m)<=2) then
+                  call bond_directional(l,m,v/r,dv/r-v*drad/r**2,k,raw(:ni,:nj),draw(:ni,:nj))
+               end if
+               dh(u:u+ni-1,w:w+nj-1,1)=0.5_wp*ks*((dse(i)+dse(j))*pa*pb*raw(:ni,:nj) &
+                  & +(se(i)+se(j))*((dpa*pb+pa*dpb)*raw(:ni,:nj)+pa*pb*draw(:ni,:nj)))
+            end do
+         end do
+      end do
+   end do
+   ! Dipole anisotropy: differentiate both its pair potential and the supplied
+   ! SCF dipole matrices, which already include all integral-basis responses.
+   do u=1,b%nao
+      a=b%shell_atom(b%ao_shell(u))
+      do w=1,u
+         c=b%shell_atom(b%ao_shell(w))
+         dh(u,w,2)=-0.5_wp*(dot_product(daniso(:,a),ints%dipole(u,w,:)) &
+            & +dot_product(aniso(:,a),dints%dipole(u,w,:)) &
+            & +dot_product(daniso(:,c),ints%dipole(w,u,:)) &
+            & +dot_product(aniso(:,c),dints%dipole(w,u,:)))
+         dh(w,u,2)=dh(u,w,2)
+      end do
+   end do
+   ! ACP low-rank projector response, including AO-center and SCF charge terms.
+   do a=1,b%nat
+      do t=1,acp_n(z(a))
+         if(acp_level(t,z(a))==0.0_wp)cycle
+         l=acp_l(t,z(a)); alpha=acp_exp(t,z(a)); proj=gxtb_cgto()
+         proj%l=l; proj%nprim=1; proj%alpha(1)=alpha
+         proj%coeff(1)=(2*alpha/pi)**0.75_wp
+         do j=1,l
+            proj%coeff(1)=proj%coeff(1)*sqrt(4*alpha/(2*j-1))
+         end do
+         np=2*l+1; sp=0.0_wp; dsp=0.0_wp
+         do i=1,b%nsh
+            c=b%shell_atom(i); v=xyz(:,c)-xyz(:,a); dv=dx(:,c)-dx(:,a)
+            if(norm2(v)>b%cutoff)cycle
+            call gxtb_shell_pair(env,b%scf(i),proj,v,block,dr,di,dj)
+            call env%check(failed); if(failed)return
+            u=b%first_ao(i); ni=2*b%scf(i)%l+1
+            dsp(u:u+ni-1,:np)=di(1,:ni,:np)*dqs(c)
+            do axis=1,3
+               dsp(u:u+ni-1,:np)=dsp(u:u+ni-1,:np)+dr(1,:ni,:np,axis)*dv(axis)
+            end do
+            sp(u:u+ni-1,:np)=block(1,:ni,:np)
+         end do
+         weight=acp_level(t,z(a))
+         do u=1,b%nao
+            do w=1,u
+               dh(u,w,3)=dh(u,w,3)+weight*(dot_product(dsp(u,:np),sp(w,:np))+dot_product(sp(u,:np),dsp(w,:np)))
+            end do
+         end do
+      end do
+   end do
+   do u=1,b%nao
+      do w=1,u-1
+         dh(w,u,:)=dh(u,w,:)
+      end do
+   end do
+end subroutine one_electron_tangent
+
+! Directional derivative of angular bond scaling, in-place on the raw block.
+pure subroutine bond_directional(l,m,n,dn,k,s,ds)
+   integer,intent(in)::l,m
+   real(wp),intent(in)::n(3),dn(3),k(3)
+   real(wp),intent(inout)::s(:,:),ds(:,:)
+   real(wp)::pa(2*l+1,2*l+1,3),pb(2*m+1,2*m+1,3),dpa(2*l+1,2*l+1,3),dpb(2*m+1,2*m+1,3)
+   real(wp)::a(2*l+1,2*l+1),b(2*m+1,2*m+1),da(2*l+1,2*l+1),db(2*m+1,2*m+1),rs(size(s,1),size(s,2)),rd(size(ds,1),size(ds,2))
+   integer::i
+   rs=s; rd=ds; s=0.0_wp; ds=0.0_wp
+   call projectors(l,n,pa,dn,dpa); call projectors(m,n,pb,dn,dpb)
+   do i=1,min(l,m)+1
+      a=pa(:,:,i); b=pb(:,:,i); da=dpa(:,:,i); db=dpb(:,:,i)
+      s=s+k(i)*matmul(matmul(a,rs),b)
+      ds=ds+k(i)*(matmul(matmul(da,rs),b)+matmul(matmul(a,rd),b)+matmul(matmul(a,rs),db))
+   end do
+end subroutine bond_directional
 
 ! Angular derivative of the bond scaling contracted with an AO block.
 pure subroutine bond_gradient(l,m,n,k,s,p,g)

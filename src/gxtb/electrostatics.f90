@@ -23,7 +23,7 @@ module xtb_gxtb_electrostatics
    real(wp), parameter :: light=0.012098131381864387_wp,heavy=0.008544252691968662_wp
    real(wp), parameter :: coeff(*)=[0.3405910191_wp,0.1691310614_wp,0.074034339_wp,-0.02_wp]
    real(wp), parameter :: slope(*)=[0.5_wp,1.0_wp,1.0_wp,1.0_wp]
-   public :: electrostatic_gradient, electrostatic_kernel
+   public :: electrostatic_gradient, electrostatic_kernel, electrostatic_tangent
 contains
 
 !> Model-scaled D3 radius in bohr (CODATA 2018, as in the reference program).
@@ -242,6 +242,214 @@ subroutine electrostatic_kernel(env,z,xyz,scale,b,ints,p,dp,dm,df,qs,qa,dqs,dqa)
       end do
    end do
 end subroutine
+
+!> Directional geometry derivative of the fixed-density electrostatic Fock matrix.
+!> dx is in bohr and dscale is the already chained directional CN response.
+subroutine electrostatic_tangent(env,z,xyz,scale,b,ints,p,m,dx,dscale,dints,df,qs,qa,dqs,dqa)
+   type(TEnvironment), intent(inout) :: env
+   integer, intent(in) :: z(:)
+   real(wp), intent(in) :: xyz(:,:),scale(:,:),p(:,:),m(:,:),dx(:,:),dscale(:,:)
+   type(gxtb_basis), intent(in) :: b
+   type(gxtb_moments), intent(in) :: ints,dints
+   real(wp), intent(out) :: df(:,:,:)
+   real(wp), allocatable, intent(out) :: qs(:),qa(:),dqs(:),dqa(:)
+   real(wp), allocatable :: dq(:),dmqsh(:),dip(:,:),ddip(:,:),quad(:,:),dquad(:,:)
+   real(wp), allocatable :: vs(:,:),dvs(:,:),va(:,:),dva(:,:),vd(:,:),dvd(:,:),vq(:,:),dvq(:,:)
+   real(wp) :: mu(b%nsh),dmu(b%nsh),u(b%nsh),du(b%nsh),g3(b%nsh),g4(b%nsh),mq(b%nat),dmq(b%nat),mag(b%nsh)
+   real(wp) :: qa0,am,ap,fac,dfac,ddfac,eta,deta,r,dr,gamma,dgamma,tau,dtau,x,dxr
+   real(wp) :: v(3),dv(3),rv,alpha,dalpha,ker,dker,ze(b%nat),dze(b%nat),k(4),dk(4),powers(4)
+   real(wp) :: d(3),dd(3),rr(6),drr(6),qr(3),dqr(3),rd,drd,rqr,drqr,r2,dr2
+   real(wp) :: t1(3),t2(3),t3(6),dt3(6),s,ds,ebase(7)
+   integer :: n,h,l,i,j,a,c,ksh,u0,v0,ao1,ao2,ash1,ash2
+   logical :: failed
+   n=size(z); h=b%nsh; l=b%nao
+   df=0.0_wp
+   if (n<1.or.b%nat/=n.or.any(shape(xyz)/=[3,n]).or.any(shape(dx)/=[3,n]) &
+      & .or.any(shape(scale)/=[n,4]).or.any(shape(dscale)/=[n,4]).or.any(shape(p)/=[l,l]) &
+      & .or.any(shape(m)/=[l,l]).or.any(shape(df)/=[l,l,7]).or..not.allocated(ints%s) &
+      & .or..not.allocated(ints%dipole).or..not.allocated(ints%quadrupole) &
+      & .or..not.allocated(dints%s).or..not.allocated(dints%dipole).or..not.allocated(dints%quadrupole)) then
+      call env%error('Invalid electrostatic tangent inputs','electrostatic_tangent')
+      return
+   end if
+   if (any(shape(ints%s)/=[l,l]).or.any(shape(dints%s)/=[l,l]) &
+      & .or.any(shape(ints%dipole)/=[l,l,3]).or.any(shape(dints%dipole)/=[l,l,3]) &
+      & .or.any(shape(ints%quadrupole)/=[l,l,6]).or.any(shape(dints%quadrupole)/=[l,l,6])) then
+      call env%error('Inconsistent tangent moment-integral dimensions','electrostatic_tangent')
+      return
+   end if
+   if (.not.all(ieee_is_finite(xyz)).or..not.all(ieee_is_finite(dx)) &
+      & .or..not.all(ieee_is_finite(scale)).or..not.all(ieee_is_finite(dscale)) &
+      & .or..not.all(ieee_is_finite(p)).or..not.all(ieee_is_finite(m)) &
+      & .or..not.all(ieee_is_finite(ints%s)).or..not.all(ieee_is_finite(ints%dipole)) &
+      & .or..not.all(ieee_is_finite(ints%quadrupole)).or..not.all(ieee_is_finite(dints%s)) &
+      & .or..not.all(ieee_is_finite(dints%dipole)).or..not.all(ieee_is_finite(dints%quadrupole))) then
+      call env%error('Nonfinite electrostatic tangent input','electrostatic_tangent')
+      return
+   end if
+   allocate(qs(h),qa(n),dqs(h),dqa(n),dq(h),dmqsh(h),dip(3,n),ddip(3,n),quad(6,n),dquad(6,n))
+   allocate(vs(h,7),dvs(h,7),va(n,2),dva(n,2),vd(3,n),dvd(3,n),vq(6,n),dvq(6,n))
+   qs=0; qa=0; dq=0; dqs=0; dqa=0; dmqsh=0; mag=0; dip=0; ddip=0; quad=0; dquad=0
+   do i=1,h
+      a=b%shell_atom(i); ksh=i-b%first_shell(a)+1
+      qs(i)=ref_occ(ksh,z(a))
+      do u0=b%first_ao(i),b%first_ao(i+1)-1
+         do v0=1,l
+            qs(i)=qs(i)-p(u0,v0)*ints%s(u0,v0)
+            dq(i)=dq(i)-p(u0,v0)*dints%s(u0,v0)
+            dmqsh(i)=dmqsh(i)+m(u0,v0)*dints%s(u0,v0)
+            mag(i)=mag(i)+m(u0,v0)*ints%s(u0,v0)
+            dip(:,a)=dip(:,a)-p(u0,v0)*ints%dipole(u0,v0,:)
+            ddip(:,a)=ddip(:,a)-p(u0,v0)*dints%dipole(u0,v0,:)
+            quad(:,a)=quad(:,a)-p(u0,v0)*ints%quadrupole(u0,v0,:)
+            dquad(:,a)=dquad(:,a)-p(u0,v0)*dints%quadrupole(u0,v0,:)
+         end do
+      end do
+      qa(a)=qa(a)+qs(i); dqa(a)=dqa(a)+dq(i)
+   end do
+   dqs=dq
+   vs=0; dvs=0; mq=0; dmq=0
+   do i=1,h
+      a=b%shell_atom(i); ksh=i-b%first_shell(a)+1
+      mu(i)=ipea(ksh,z(a))*scale(a,2); dmu(i)=ipea(ksh,z(a))*dscale(a,2)
+      u(i)=shell_hubbard(ksh,z(a))*hubbard(z(a))*scale(a,3)
+      du(i)=shell_hubbard(ksh,z(a))*hubbard(z(a))*dscale(a,3)
+      g3(i)=hubbard_deriv(z(a))*pg_tb3_kshell(b%scf(i)%l+1)
+      g4(i)=0.036_wp*pg_tb4_kshell(b%scf(i)%l+1)
+      mq(a)=mq(a)+mu(i)*qs(i); dmq(a)=dmq(a)+dmu(i)*qs(i)+mu(i)*dq(i)
+   end do
+   do i=1,h
+      a=b%shell_atom(i); am=qa(a)-0.666666666_wp; ap=qa(a)+0.666666666_wp
+      fac=1+0.0125_wp*(erf(am)+erf(ap))
+      dfac=0.025_wp*(exp(-am*am)+exp(-ap*ap))/sqrt(pi)
+      ddfac=-0.05_wp*(am*exp(-am*am)+ap*exp(-ap*ap))/sqrt(pi)*dqa(a)
+      dvs(i,1)=dmu(i)*fac+mu(i)*dfac*dqa(a)+dmq(a)*dfac+mq(a)*ddfac
+      vs(i,1)=mu(i)*fac+mq(a)*dfac
+      do j=1,h
+         c=b%shell_atom(j)
+         eta=2/(1/u(i)+1/u(j))
+         deta=0.5_wp*eta**2*(du(i)/u(i)**2+du(j)/u(j)**2)
+         v=xyz(:,a)-xyz(:,c); dv=dx(:,a)-dx(:,c); r=norm2(v)
+         dr=0; if(r>0) dr=dot_product(v,dv)/r
+         gamma=1/(r+exp(-0.294621155_wp*r)/eta)
+         dgamma=-gamma**2*(dr*(1-0.294621155_wp*exp(-0.294621155_wp*r)/eta) &
+            & -exp(-0.294621155_wp*r)*deta/eta**2)
+         vs(i,2)=vs(i,2)+gamma*qs(j)
+         dvs(i,2)=dvs(i,2)+dgamma*qs(j)+gamma*dq(j)
+         if(a/=c) then
+            qa0=ref_occ(j-b%first_shell(c)+1,z(c))-zeff_shell(j-b%first_shell(c)+1,z(c))
+            vs(i,2)=vs(i,2)+gamma*qa0
+            dvs(i,2)=dvs(i,2)+dgamma*qa0
+         end if
+         if(a==c) then
+            tau=-0.2093327496_wp*eta**2; dtau=-2*0.2093327496_wp*eta*deta
+            dvs(i,7)=dvs(i,7)+wll_scale(z(a))*spin_w0(spin_index(b%scf(i)%l+1,b%scf(j)%l+1),z(a))*dmqsh(j)
+         else
+            x=r/eta; dxr=dr/eta-r*deta/eta**2
+            tau=2.3_wp*x*(1-0.65_wp*x)*exp(-1.3_wp*x)
+            dtau=2.3_wp*exp(-1.3_wp*x)*(1-2.6_wp*x+0.845_wp*x*x)*dxr
+         end if
+         dvs(i,3)=dvs(i,3)+g3(j)*(2*qs(j)*dq(j)*tau+qs(j)**2*dtau)/3 &
+            & +2*g3(i)*(dq(i)*qs(j)*tau+qs(i)*dq(j)*tau+qs(i)*qs(j)*dtau)/3
+         vs(i,3)=vs(i,3)+g3(j)*qs(j)**2*tau/3+2*g3(i)*qs(i)*qs(j)*tau/3
+      end do
+      dvs(i,4)=g4(i)*qs(i)**2*dq(i)/2
+      vs(i,4)=g4(i)*qs(i)**3/6
+      do j=1,h
+         if(b%shell_atom(j)==a) then
+            vs(i,7)=vs(i,7)+wll_scale(z(a))*spin_w0(spin_index(b%scf(i)%l+1,b%scf(j)%l+1),z(a))*mag(j)
+         end if
+      end do
+   end do
+   ! Atomic repulsion and anisotropic electrostatics, including moving centers,
+   ! changing charges/moments, CN scales, and the final dipole scale factor.
+   ze=rep_zeff(z)*(1-rep_q(z)*qa); dze=-rep_zeff(z)*rep_q(z)*dqa
+   ebase=0.0_wp
+   call atomic_pairs(env,z,xyz,scale,qa,dip,quad,ebase,va,vd,vq)
+   call env%check(failed)
+   if(failed) return
+   do i=1,h
+      a=b%shell_atom(i); vs(i,5:6)=va(a,:)
+   end do
+   call atomic_tangent()
+   do i=1,h
+      a=b%shell_atom(i); dvs(i,5:6)=dva(a,:)
+   end do
+   do u0=1,l
+      ash1=b%ao_shell(u0); ao1=b%shell_atom(ash1)
+      do v0=1,u0
+         ash2=b%ao_shell(v0); ao2=b%shell_atom(ash2)
+         s=0.5_wp*ints%s(u0,v0); ds=0.5_wp*dints%s(u0,v0)
+         df(u0,v0,:6)=-ds*(vs(ash1,:6)+vs(ash2,:6))-s*(dvs(ash1,:6)+dvs(ash2,:6))
+         df(u0,v0,7)=ds*(vs(ash1,7)+vs(ash2,7))+s*(dvs(ash1,7)+dvs(ash2,7))
+         df(u0,v0,6)=df(u0,v0,6)-0.5_wp*(dot_product(dvd(:,ao1),ints%dipole(u0,v0,:)) &
+            & +dot_product(vd(:,ao1),dints%dipole(u0,v0,:))+dot_product(dvd(:,ao2),ints%dipole(v0,u0,:)) &
+            & +dot_product(vd(:,ao2),dints%dipole(v0,u0,:))+dot_product(dvq(:,ao1),ints%quadrupole(u0,v0,:)) &
+            & +dot_product(vq(:,ao1),dints%quadrupole(u0,v0,:))+dot_product(dvq(:,ao2),ints%quadrupole(v0,u0,:)) &
+            & +dot_product(vq(:,ao2),dints%quadrupole(v0,u0,:)))
+         df(v0,u0,:)=df(u0,v0,:)
+      end do
+   end do
+contains
+   subroutine atomic_tangent()
+      integer :: ii,jj
+      real(wp) :: aa,daa,rrr,drrr,kk, dkk, zprod,dzprod
+      va=0; dva=0; vd=0; dvd=0; vq=0; dvq=0
+      powers=[3._wp,5._wp,7._wp,9._wp]
+      do ii=1,n
+         do jj=1,n
+            if(ii==jj) cycle
+            v=xyz(:,jj)-xyz(:,ii); dv=dx(:,jj)-dx(:,ii)
+            r=norm2(v); dr=dot_product(v,dv)/r; r2=r*r; dr2=2*r*dr
+            rv=pair_radius(z(ii),z(jj))
+            aa=scale(ii,1)*scale(jj,1)/(scale(ii,1)+scale(jj,1))
+            daa=(scale(jj,1)**2*dscale(ii,1)+scale(ii,1)**2*dscale(jj,1))/(scale(ii,1)+scale(jj,1))**2
+            call rep_derivative(z(ii),z(jj),r,rv,aa,rrr,drrr)
+            kk=rep_kernel(z(ii),z(jj),r,rv,aa)
+            dkk=rrr*dr+drrr*daa
+            zprod=ze(jj); dzprod=dze(jj)
+            dva(ii,1)=dva(ii,1)-rep_q(z(ii))*rep_zeff(z(ii))*(dzprod*kk+zprod*dkk)
+            do ksh=1,4
+               k(ksh)=0.5_wp*coeff(ksh)*(1+erf(slope(ksh)*(r-rv)))/r**powers(ksh)
+               dk(ksh)=coeff(ksh)*slope(ksh)*exp(-(slope(ksh)*(r-rv))**2)/sqrt(pi)/r**powers(ksh)-k(ksh)*powers(ksh)/r
+               dk(ksh)=dk(ksh)*dr
+            end do
+            d=dip(:,jj)*scale(jj,4); dd=ddip(:,jj)*scale(jj,4)+dip(:,jj)*dscale(jj,4)
+            rd=dot_product(v,d); drd=dot_product(dv,d)+dot_product(v,dd)
+            rr=sym(v,v); drr=2*sym(v,dv)
+            qr=matmul(reshape(quad([1,2,4,2,3,5,4,5,6],jj),[3,3]),v)
+            dqr=matmul(reshape(dquad([1,2,4,2,3,5,4,5,6],jj),[3,3]),v) &
+               & +matmul(reshape(quad([1,2,4,2,3,5,4,5,6],jj),[3,3]),dv)
+            rqr=dot_product(v,qr); drqr=dot_product(dv,qr)+dot_product(v,dqr)
+            va(ii,2)=va(ii,2)-rd*k(1)+rqr*k(2)
+            dva(ii,2)=dva(ii,2)-drd*k(1)-rd*dk(1)+drqr*k(2)+rqr*dk(2)
+            vd(:,ii)=vd(:,ii)+qa(jj)*v*k(1)+(d*r2-3*v*rd)*k(2)+(5*v*rqr-2*r2*qr)*k(3)
+            dvd(:,ii)=dvd(:,ii)+dqa(jj)*v*k(1)+qa(jj)*(dv*k(1)+v*dk(1)) &
+               & +(dd*r2+d*dr2-3*dv*rd-3*v*drd)*k(2)+(d*r2-3*v*rd)*dk(2) &
+               & +(5*dv*rqr+5*v*drqr-2*dr2*qr-2*r2*dqr)*k(3)+(5*v*rqr-2*r2*qr)*dk(3)
+            vq(:,ii)=vq(:,ii)+qa(jj)*rr*k(2)-(5*rr*rd-2*r2*sym(v,d))*k(3) &
+               & +(35*rr*rqr-20*r2*sym(v,qr)+3*r2*r2*[1,2,1,2,2,1]*quad(:,jj))*k(4)/3
+            t3=sym(v,d); dt3=sym(dv,d)+sym(v,dd)
+            dvdummy: block
+               real(wp) :: term(6),dterm(6)
+               term=5*rr*rd-2*r2*t3
+               dterm=5*drr*rd+5*rr*drd-2*dr2*t3-2*r2*dt3
+               dvq(:,ii)=dvq(:,ii)+dqa(jj)*rr*k(2)+qa(jj)*(drr*k(2)+rr*dk(2)) &
+                  & -dterm*k(3)-term*dk(3)
+               term=35*rr*rqr-20*r2*sym(v,qr)+3*r2*r2*[1,2,1,2,2,1]*quad(:,jj)
+               dterm=35*drr*rqr+35*rr*drqr-20*dr2*sym(v,qr)-20*r2*(sym(dv,qr)+sym(v,dqr)) &
+                  & +6*r2*dr2*[1,2,1,2,2,1]*quad(:,jj)+3*r2*r2*[1,2,1,2,2,1]*dquad(:,jj)
+               dvq(:,ii)=dvq(:,ii)+dterm*k(4)/3+term*dk(4)/3
+            end block dvdummy
+         end do
+      end do
+      do ii=1,n
+         dvd(:,ii)=dvd(:,ii)*scale(ii,4)+vd(:,ii)*dscale(ii,4)
+         vd(:,ii)=vd(:,ii)*scale(ii,4)
+      end do
+   end subroutine
+end subroutine electrostatic_tangent
+
 
 subroutine isotropic(z,xyz,scale,b,q,qa,mag,e,vs)
    integer, intent(in) :: z(:)
