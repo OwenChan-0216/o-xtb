@@ -9,16 +9,18 @@ module xtb_gxtb_fixed
    use xtb_gxtb_geometry, only : gxtb_geometry,prepare_gxtb_geometry
    use xtb_gxtb_basis, only : gxtb_basis,build_gxtb_basis
    use xtb_gxtb_matrices, only : gxtb_moments,build_gxtb_moments
-   use xtb_gxtb_electrostatics, only : electrostatic_terms
+   use xtb_gxtb_electrostatics, only : electrostatic_terms,electrostatic_kernel
    use xtb_gxtb_h0, only : one_electron
-   use xtb_gxtb_exchange, only : exchange_terms
-   use xtb_gxtb_revd4, only : dispersion_terms
+   use xtb_gxtb_exchange, only : exchange_terms,exchange_kernel
+   use xtb_gxtb_revd4, only : dispersion_terms,dispersion_kernel
    implicit none
    private
    public :: fixed_geometry,prepare_fixed,evaluate_fixed,initial_fock
+   public :: fixed_kernel,apply_gxtb_kernel,matches_fixed_geometry,neutral_electrons
    !> Consistent geometry snapshot. Rebuild for a change of coordinates or charge.
    type :: fixed_geometry
       private
+      real(wp) :: charge=0.0_wp
       integer, allocatable :: z(:)
       real(wp), allocatable :: xyz(:,:),scale(:,:),h(:,:,:),eeq(:)
       type(gxtb_basis) :: b
@@ -51,6 +53,7 @@ subroutine prepare_fixed(env,z,xyz,charge,state,nao,core)
    call one_electron(env,z,xyz,g%cn,state%b,state%ints,state%h)
    call env%check(failed)
    if (failed) return
+   state%charge=charge
    state%xyz=xyz
    state%scale=g%scale
    state%eeq=g%q
@@ -58,6 +61,19 @@ subroutine prepare_fixed(env,z,xyz,charge,state,nao,core)
    nao=state%b%nao
    core=g%core
 end subroutine
+
+!> Reference valence population (electrons), including fractional table remainders.
+real(wp) function neutral_electrons(state) result(neutral)
+   type(fixed_geometry), intent(in) :: state
+   integer :: i,a
+   neutral=0.0_wp
+   associate(b=>state%b)
+      do i=1,b%nsh
+         a=b%shell_atom(i)
+         neutral=neutral+ref_occ(i-b%first_shell(a)+1,state%z(a))
+      end do
+   end associate
+end function
 
 !> Cold start: distribute EEQ-BC over reference occupations, with zero
 !> density, moments and spin. Return overlap, neutral electron count and
@@ -80,11 +96,7 @@ subroutine initial_fock(env,state,s,neutral,fock)
       allocate(zero(n,n),pot(b%nat))
       zero=0.0_wp
       s=state%ints%s
-      neutral=0.0_wp
-      do i=1,b%nsh
-         a=b%shell_atom(i)
-         neutral=neutral+ref_occ(i-b%first_shell(a)+1,state%z(a))
-      end do
+      neutral=neutral_electrons(state)
       call electrostatic_terms(env,state%z,state%xyz,state%scale,b,state%ints,zero,zero,e,f,guess=state%eeq)
       call env%check(failed)
       if (failed) return
@@ -145,5 +157,104 @@ subroutine evaluate_fixed(env,state,p,m,e,f)
    end associate
    if (.not.all(ieee_is_finite(e)).or..not.all(ieee_is_finite(f))) &
       & call env%error('Nonfinite fixed-density result','evaluate_fixed')
+end subroutine
+
+!> Exact identity check for a response snapshot (xyz in bohr, charge in e).
+logical function matches_fixed_geometry(state,z,xyz,charge,s) result(ok)
+   type(fixed_geometry), intent(in) :: state
+   integer, intent(in) :: z(:)
+   real(wp), intent(in) :: xyz(:,:),charge,s(:,:)
+   ok=.false.
+   if (.not.allocated(state%z)) return
+   if (size(z)/=size(state%z).or.any(shape(xyz)/=shape(state%xyz))) return
+   if (any(shape(s)/=shape(state%ints%s))) return
+   ok=all(z==state%z).and.all(xyz==state%xyz).and.charge==state%charge.and.all(s==state%ints%s)
+end function
+
+!> Fixed-geometry g-xTB kernel in Eh for a symmetric total/spin density
+!> variation (electrons). Same slot order as evaluate_fixed. See axtb
+!> 296b286, gxtb response.rs::fock_response; no differentiation of DIIS.
+subroutine fixed_kernel(env,state,p,m,dp,dm,df)
+   type(TEnvironment), intent(inout) :: env
+   type(fixed_geometry), intent(in) :: state
+   real(wp), intent(in) :: p(:,:),m(:,:),dp(:,:),dm(:,:)
+   real(wp), allocatable, intent(out) :: df(:,:,:)
+   real(wp), allocatable :: qs(:),qa(:),dqs(:),dqa(:),dv(:)
+   integer :: n,i,j,a,c
+   logical :: failed
+   if (.not.allocated(state%z)) then
+      call env%error('Unprepared g-xTB kernel geometry','fixed_kernel')
+      return
+   end if
+   n=state%b%nao
+   if (.not.valid_matrix(p).or..not.valid_matrix(m).or..not.valid_matrix(dp).or..not.valid_matrix(dm)) then
+      call env%error('Expected finite symmetric AO density and variation','fixed_kernel')
+      return
+   end if
+   allocate(df(n,n,16),dv(state%b%nat))
+   df=0.0_wp ! H0, anisotropy and ACP are constant; ATM has no charge derivative.
+   associate(b=>state%b,s=>state%ints%s)
+      call electrostatic_kernel(env,state%z,state%xyz,state%scale,b,state%ints,p,dp,dm, &
+         & df(:,:,:7),qs,qa,dqs,dqa)
+      call env%check(failed)
+      if (failed) then
+         deallocate(df)
+         return
+      end if
+      call dispersion_kernel(state%z,state%xyz,qa,dqa,dv)
+      do j=1,n
+         c=b%shell_atom(b%ao_shell(j))
+         do i=1,n
+            a=b%shell_atom(b%ao_shell(i))
+            df(i,j,11)=-0.5_wp*(dv(a)+dv(c))*s(i,j)
+         end do
+      end do
+      call exchange_kernel(state%z,state%xyz,b,s,qs,p,m,dqs,dp,dm,df(:,:,13:14),df(:,:,15:16))
+   end associate
+   if (.not.all(ieee_is_finite(df))) then
+      deallocate(df)
+      call env%error('Nonfinite g-xTB Fock kernel','fixed_kernel')
+   end if
+contains
+   logical function valid_matrix(x) result(ok)
+      real(wp), intent(in) :: x(:,:)
+      ok=.false.
+      if (any(shape(x)/=[n,n])) return
+      if (.not.all(ieee_is_finite(x))) return
+      ok=maxval(abs(x-transpose(x)))<=1.e-10_wp*max(1.0_wp,maxval(abs(x)))
+   end function
+end subroutine
+
+!> Apply the density kernel (Eh) to spin-resolved AO variations, using
+!> the same restricted (total) or alpha/beta conventions as run_gxtb_scf.
+subroutine apply_gxtb_kernel(env,state,density,delta,df)
+   type(TEnvironment), intent(inout) :: env
+   type(fixed_geometry), intent(in) :: state
+   real(wp), intent(in) :: density(:,:,:),delta(:,:,:)
+   real(wp), intent(out) :: df(:,:,:)
+   real(wp), allocatable :: parts(:,:,:),spin(:,:),dspin(:,:)
+   integer :: n,ns
+   logical :: failed
+   n=size(density,1); ns=size(density,3)
+   if (n<1.or.size(density,2)/=n.or.ns<1.or.ns>2.or.any(shape(delta)/=shape(density)) &
+      & .or.any(shape(df)/=shape(density)).or..not.all(ieee_is_finite(density)).or..not.all(ieee_is_finite(delta))) then
+      call env%error('Invalid spin density or kernel dimensions','apply_gxtb_kernel')
+      return
+   end if
+   allocate(spin(n,n),dspin(n,n))
+   spin=0.0_wp; dspin=0.0_wp
+   if (ns==2) then
+      spin=density(:,:,1)-density(:,:,2)
+      dspin=delta(:,:,1)-delta(:,:,2)
+   end if
+   call fixed_kernel(env,state,sum(density,dim=3),spin,sum(delta,dim=3),dspin,parts)
+   call env%check(failed)
+   if (failed) return
+   df(:,:,1)=sum(parts(:,:,:6),dim=3)+sum(parts(:,:,8:14),dim=3)
+   if (ns==2) then
+      spin=parts(:,:,7)+parts(:,:,15)+parts(:,:,16)
+      df(:,:,2)=df(:,:,1)-spin
+      df(:,:,1)=df(:,:,1)+spin
+   end if
 end subroutine
 end module xtb_gxtb_fixed

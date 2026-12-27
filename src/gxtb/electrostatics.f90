@@ -23,7 +23,7 @@ module xtb_gxtb_electrostatics
    real(wp), parameter :: light=0.012098131381864387_wp,heavy=0.008544252691968662_wp
    real(wp), parameter :: coeff(*)=[0.3405910191_wp,0.1691310614_wp,0.074034339_wp,-0.02_wp]
    real(wp), parameter :: slope(*)=[0.5_wp,1.0_wp,1.0_wp,1.0_wp]
-   public :: electrostatic_gradient
+   public :: electrostatic_gradient, electrostatic_kernel
 contains
 
 !> Model-scaled D3 radius in bohr (CODATA 2018, as in the reference program).
@@ -142,6 +142,107 @@ subroutine electrostatic_terms(env,z,xyz,scale,b,ints,p,m,e,f,shell_charge,atom_
    end do
 end subroutine
 
+!> Directional density derivative of the seven electrostatic Fock slots at fixed geometry.
+!> The linearization follows the 2.0.1 response kernel in axtb response.rs (296b286).
+subroutine electrostatic_kernel(env,z,xyz,scale,b,ints,p,dp,dm,df,qs,qa,dqs,dqa)
+   type(TEnvironment), intent(inout) :: env
+   integer, intent(in) :: z(:)
+   real(wp), intent(in) :: xyz(:,:),scale(:,:),p(:,:),dp(:,:),dm(:,:)
+   type(gxtb_basis), intent(in) :: b
+   type(gxtb_moments), intent(in) :: ints
+   real(wp), intent(out) :: df(:,:,:)
+   real(wp), allocatable, intent(out) :: qs(:),qa(:),dqs(:),dqa(:)
+   real(wp), allocatable :: dq(:),dmag(:),ddip(:,:),dquad(:,:)
+   real(wp) :: dvs(b%nsh,7),dva(b%nat,2),d_vd(3,b%nat),d_vq(6,b%nat)
+   real(wp) :: mu(b%nsh),g3(b%nsh),g4(b%nsh),dfac,ddf,mq,dmq,eta,r,gamma,tau,w
+   real(wp) :: x,am,ap,e0(7),s
+   logical :: failed
+   integer :: n,h,l,i,j,a,c,ksh,u,vv,ao1,ao2,ash1,ash2
+   n=size(z); h=b%nsh; l=b%nao
+   df=0.0_wp
+   ! Only the shell/atomic reference charges enter the nonlinear part.
+   ! Neither reference spin nor reference multipoles enter its derivative.
+   allocate(qs(h),qa(n),dq(h),dmag(h),ddip(3,n),dquad(6,n),dqs(h),dqa(n))
+   qa=0.0_wp
+   dq=0.0_wp; dmag=0.0_wp; ddip=0.0_wp; dquad=0.0_wp; dqa=0.0_wp
+   do i=1,h
+      a=b%shell_atom(i)
+      qs(i)=ref_occ(i-b%first_shell(a)+1,z(a))
+      do u=b%first_ao(i),b%first_ao(i+1)-1
+         do vv=1,l
+            dq(i)=dq(i)-dp(u,vv)*ints%s(u,vv)
+            qs(i)=qs(i)-p(u,vv)*ints%s(u,vv)
+            dmag(i)=dmag(i)+dm(u,vv)*ints%s(u,vv)
+            ddip(:,a)=ddip(:,a)-dp(u,vv)*ints%dipole(u,vv,:)
+            dquad(:,a)=dquad(:,a)-dp(u,vv)*ints%quadrupole(u,vv,:)
+         end do
+      end do
+      qa(a)=qa(a)+qs(i)
+      dqa(a)=dqa(a)+dq(i)
+   end do
+   dqs=dq
+   dvs=0.0_wp
+   do i=1,h
+      a=b%shell_atom(i); ksh=i-b%first_shell(a)+1
+      mu(i)=ipea(ksh,z(a))*scale(a,2)
+      g3(i)=hubbard_deriv(z(a))*pg_tb3_kshell(b%scf(i)%l+1)
+      g4(i)=0.036_wp*pg_tb4_kshell(b%scf(i)%l+1)
+   end do
+   do i=1,h
+      a=b%shell_atom(i)
+      am=qa(a)-0.666666666_wp; ap=qa(a)+0.666666666_wp
+      dfac=0.025_wp*(exp(-am*am)+exp(-ap*ap))/sqrt(pi)
+      ddf=-0.05_wp*(am*exp(-am*am)+ap*exp(-ap*ap))/sqrt(pi)*dqa(a)
+      mq=0; dmq=0
+      do j=1,h
+         if (b%shell_atom(j)==a) then
+            mq=mq+mu(j)*qs(j); dmq=dmq+mu(j)*dq(j)
+         end if
+      end do
+      dvs(i,1)=mu(i)*dfac*dqa(a)+dmq*dfac+mq*ddf
+      do j=1,h
+         c=b%shell_atom(j)
+         eta=2/(1/(shell_hubbard(i-b%first_shell(a)+1,z(a))*hubbard(z(a))*scale(a,3)) &
+            & +1/(shell_hubbard(j-b%first_shell(c)+1,z(c))*hubbard(z(c))*scale(c,3)))
+         r=norm2(xyz(:,a)-xyz(:,c))
+         gamma=1/(r+exp(-0.294621155_wp*r)/eta)
+         dvs(i,2)=dvs(i,2)+gamma*dq(j)
+         if (a==c) then
+            tau=-0.2093327496_wp*eta**2
+            w=wll_scale(z(a))*spin_w0(spin_index(b%scf(i)%l+1,b%scf(j)%l+1),z(a))
+            dvs(i,7)=dvs(i,7)+w*dmag(j)
+         else
+            x=r/eta; tau=2.3_wp*x*(1-0.65_wp*x)*exp(-1.3_wp*x)
+         end if
+         dvs(i,3)=dvs(i,3)+2*tau*(g3(j)*qs(j)*dq(j)+g3(i)*(dq(i)*qs(j)+qs(i)*dq(j)))/3
+      end do
+      dvs(i,4)=g4(i)*qs(i)**2*dq(i)/2
+   end do
+   ! AES is linear in atomic (not shell) moments; only the constant
+   ! repulsion charge offset must be omitted in this application.
+   e0=0.0_wp
+   call atomic_pairs(env,z,xyz,scale,dqa,ddip,dquad,e0,dva,d_vd,d_vq,variation=.true.)
+   call env%check(failed)
+   if (failed) return
+   do i=1,h
+      a=b%shell_atom(i)
+      dvs(i,5:6)=dva(a,:)
+   end do
+   do u=1,l
+      ash1=b%ao_shell(u); ao1=b%shell_atom(ash1)
+      do vv=1,u
+         ash2=b%ao_shell(vv); ao2=b%shell_atom(ash2)
+         s=0.5_wp*ints%s(u,vv)
+         df(u,vv,:6)=-s*(dvs(ash1,:6)+dvs(ash2,:6))
+         df(u,vv,7)=s*(dvs(ash1,7)+dvs(ash2,7))
+         df(u,vv,6)=df(u,vv,6)-0.5_wp*(dot_product(d_vd(:,ao1),ints%dipole(u,vv,:)) &
+            & +dot_product(d_vd(:,ao2),ints%dipole(vv,u,:))+dot_product(d_vq(:,ao1),ints%quadrupole(u,vv,:)) &
+            & +dot_product(d_vq(:,ao2),ints%quadrupole(vv,u,:)))
+         df(vv,u,:)=df(u,vv,:)
+      end do
+   end do
+end subroutine
+
 subroutine isotropic(z,xyz,scale,b,q,qa,mag,e,vs)
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),scale(:,:),q(:),qa(:),mag(:)
@@ -218,8 +319,9 @@ pure function sym(a,b) result(v)
    v=[a(1)*b(1),a(1)*b(2)+a(2)*b(1),a(2)*b(2),a(1)*b(3)+a(3)*b(1),a(2)*b(3)+a(3)*b(2),a(3)*b(3)]
 end function
 
-subroutine atomic_pairs(env,z,xyz,scale,q,dip,quad,e,va,vd,vq,state)
+subroutine atomic_pairs(env,z,xyz,scale,q,dip,quad,e,va,vd,vq,state,variation)
    type(moment_state), optional, intent(inout) :: state
+   logical, optional, intent(in) :: variation
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),scale(:,:),q(:),dip(:,:),quad(:,:)
@@ -228,6 +330,9 @@ subroutine atomic_pairs(env,z,xyz,scale,q,dip,quad,e,va,vd,vq,state)
    real(wp) :: ze(size(z)),r,rv,alpha,ker,k(4),v(3),r2,rr(6),d(3),qr(3),rd,rqr
    integer :: i,j
    ze=rep_zeff(z)*(1.0_wp-rep_q(z)*q)
+   if (present(variation)) then
+      if (variation) ze=-rep_zeff(z)*rep_q(z)*q
+   end if
    va=0.0_wp
    vd=0.0_wp
    vq=0.0_wp

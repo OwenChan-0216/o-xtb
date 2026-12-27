@@ -9,7 +9,7 @@ module xtb_gxtb_revd4
    use xtb_gxtb_d4_data, only : refn,r4_over_r2,refsys,ascale,hcount,sscale,secaiw,alphaiw
    implicit none
    private
-   public :: dispersion_terms
+   public :: dispersion_terms, dispersion_kernel
    real(wp), parameter :: freq(*)=[1.e-6_wp,0.05_wp,0.1_wp,0.2_wp,0.3_wp,0.4_wp,0.5_wp,0.6_wp, &
       & 0.7_wp,0.8_wp,0.9_wp,1.0_wp,1.2_wp,1.4_wp,1.6_wp,1.8_wp,2.0_wp,2.5_wp,3.0_wp,4.0_wp,5.0_wp,7.5_wp,10.0_wp]
 contains
@@ -19,6 +19,16 @@ pure real(wp) function charge(z,q) result(val)
    integer :: k
    k=4*(z-1)
    val=d4_tanh(k+1)+d4_tanh(k+2)*tanh(q*d4_tanh(k+3)+d4_tanh(k+4))
+end function
+
+pure real(wp) function charge_second(z,q) result(val)
+   integer, intent(in) :: z
+   real(wp), intent(in) :: q
+   integer :: k
+   real(wp) :: t
+   k=4*(z-1)
+   t=tanh(q*d4_tanh(k+3)+d4_tanh(k+4))
+   val=-2.0_wp*d4_tanh(k+2)*d4_tanh(k+3)**2*t*(1.0_wp-t*t)
 end function
 
 ! The Gaussian multiplicity uses rounded reference CN, but distances in
@@ -188,5 +198,53 @@ subroutine dispersion_terms(z,xyz,q,e,potential,grad)
          end do
       end do
    end if
+end subroutine
+
+!> Directional derivative of the atomic charge potential dE/dq in Eh/e.
+!> Geometry and revD4 coordination are held fixed; dq is in elementary
+!> charges and dpot is the charge-Hessian product in Eh/e^2.
+subroutine dispersion_kernel(z,xyz,q,dq,dpot)
+   integer, intent(in) :: z(:)
+   real(wp), intent(in) :: xyz(:,:),q(:),dq(:)
+   real(wp), intent(out) :: dpot(:)
+   real(wp), allocatable :: r2(:,:),cn(:),r4(:),val(:),dv(:),d2v(:)
+   real(wp) :: rc,x,r,rho,re,kij,prod(23),six
+   real(wp) :: si(23),sj(23),di(23),dj(23)
+   integer :: i,j,k,n
+   n=size(z)
+   allocate(r2(n,n),cn(n),r4(n),val(n),dv(n),d2v(n))
+   r2=0.0_wp
+   cn=0.0_wp
+   dpot=0.0_wp
+   do i=1,n
+      val(i)=charge(z(i),q(i))
+      k=4*(z(i)-1)
+      x=tanh(q(i)*d4_tanh(k+3)+d4_tanh(k+4))
+      dv(i)=d4_tanh(k+2)*d4_tanh(k+3)*(1.0_wp-x*x)
+      d2v(i)=charge_second(z(i),q(i))
+      r4(i)=sqrt(0.5_wp*r4_over_r2(z(i))*sqrt(real(z(i),wp)))
+      do j=1,i-1
+         r2(i,j)=sum((xyz(:,i)-xyz(:,j))**2)
+         if (r2(i,j)>30.0_wp**2.or.r2(i,j)<1.e-12_wp) cycle
+         rc=d4_rcov(z(i))+d4_rcov(z(j))
+         x=0.5_wp*(1+erf(-7.5_wp*(sqrt(r2(i,j))-rc)/rc))
+         cn([i,j])=cn([i,j])+x
+      end do
+   end do
+   do i=1,n
+      do j=1,i-1
+         if (r2(i,j)>50.0_wp**2.or.r2(i,j)<1.e-12_wp) cycle
+         r=sqrt(r2(i,j))
+         rho=sqrt(3*r4(i)*r4(j))
+         re=0.5_wp*8.5302496868_wp*(1+erf(-0.5395219242_wp*(r-0.654_wp*rho)))
+         call spectrum(z(i),z(j),cn(i),si,di)
+         call spectrum(z(j),z(i),cn(j),sj,dj)
+         prod=si*sj
+         kij=quad(prod)
+         six=kij/(r+re)**6
+         dpot(i)=dpot(i)-six*(d2v(i)*val(j)*dq(i)+dv(i)*dv(j)*dq(j))
+         dpot(j)=dpot(j)-six*(d2v(j)*val(i)*dq(j)+dv(j)*dv(i)*dq(i))
+      end do
+   end do
 end subroutine
 end module xtb_gxtb_revd4

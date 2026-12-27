@@ -1,6 +1,7 @@
 ! SPDX-License-Identifier: LGPL-3.0-or-later
 !> g-xTB 2.0.1 Mulliken exchange and bond-order correction. Adapted from
-!> axtb 296b286 exchange.rs, Froitzheim et al., doi:10.26434/chemrxiv-2025-bjxvt.
+!> axtb 296b286 exchange.rs and response.rs, Froitzheim et al.,
+!> doi:10.26434/chemrxiv-2025-bjxvt.
 module xtb_gxtb_exchange
    use xtb_mctc_accuracy, only : wp
    use xtb_mctc_blas, only : mctc_gemm
@@ -10,7 +11,7 @@ module xtb_gxtb_exchange
       & fock_cscale,fock_crad,onecx,pg_fock_kq
    implicit none
    private
-   public :: exchange_terms
+   public :: exchange_terms, exchange_kernel
 contains
 
 !> Evaluate exchange and bond order in Eh, given Mulliken shell charges from
@@ -25,18 +26,44 @@ subroutine exchange_terms(z,xyz,b,s,q,p,m,e,fp,fm,vsh,ds,grad)
    type(gxtb_basis), intent(in) :: b
    real(wp), intent(out) :: e(2)
    real(wp), allocatable, intent(out) :: fp(:,:,:),fm(:,:,:)
-   real(wp), allocatable :: gx(:,:),bo(:,:),lam(:,:),u(:),xi(:),dq(:),dg(:,:),db(:,:)
-   real(wp) :: damp,den,num
-   real(wp) :: eta,g,r,kap,rv,rc
-   integer :: i,j,a,c,k,l,t,n
+   real(wp), allocatable :: gx(:,:),bo(:,:),lam(:,:),dq(:),dg(:,:),db(:,:)
+   integer :: i,j,n
    n=b%nao
-   allocate(gx(b%nsh,b%nsh),bo(b%nat,b%nat),lam(b%nsh,b%nsh),u(b%nsh),xi(b%nsh),dq(b%nsh))
-   allocate(fp(n,n,2),fm(n,n,2))
-   allocate(dg(b%nsh,b%nsh),db(b%nat,b%nat))
-   dg=0.0_wp
-   db=0.0_wp
+   allocate(dq(b%nsh),fp(n,n,2),fm(n,n,2))
    if (present(ds)) ds=0.0_wp
    if (present(grad)) grad=0.0_wp
+   call exchange_coefficients(z,xyz,b,gx,bo,lam,present(grad),dg,db)
+   e=0.0_wp
+   dq=0.0_wp
+   call channel(b,s,p,q,gx,bo,lam,e,dq,fp,xyz,dg,db,ds,grad)
+   if (any(m/=0.0_wp)) then
+      call channel(b,s,m,q,gx,bo,lam,e,dq,fm,xyz,dg,db,ds,grad)
+   else
+      fm=0.0_wp
+   end if
+   if (present(vsh)) vsh=dq
+   if (present(ds)) ds=0.5_wp*(ds+transpose(ds))
+   do i=1,n
+      do j=1,n
+         fp(i,j,1)=fp(i,j,1)-0.5_wp*s(i,j)*(dq(b%ao_shell(i))+dq(b%ao_shell(j)))
+      end do
+   end do
+end subroutine
+
+!> Common shell and atom couplings for the Fock build and its linearization.
+subroutine exchange_coefficients(z,xyz,b,gx,bo,lam,with_grad,dg,db)
+   integer, intent(in) :: z(:)
+   real(wp), intent(in) :: xyz(:,:)
+   type(gxtb_basis), intent(in) :: b
+   real(wp), allocatable, intent(out) :: gx(:,:),bo(:,:),lam(:,:)
+   logical, intent(in) :: with_grad
+   real(wp), allocatable, optional, intent(out) :: dg(:,:),db(:,:)
+   real(wp), allocatable :: u(:),xi(:)
+   real(wp) :: damp,den,num,eta,g,r,kap,rv,rc
+   integer :: i,j,a,c,k,l,t
+   allocate(gx(b%nsh,b%nsh),bo(b%nat,b%nat),lam(b%nsh,b%nsh),u(b%nsh),xi(b%nsh))
+   if (present(dg)) allocate(dg(b%nsh,b%nsh),source=0.0_wp)
+   if (present(db)) allocate(db(b%nat,b%nat),source=0.0_wp)
    lam=0.0_wp
    bo=0.0_wp
    do i=1,b%nsh
@@ -59,7 +86,7 @@ subroutine exchange_terms(z,xyz,b,s,q,p,m,e,fp,fm,vsh,ds,grad)
             rc=sqrt(fock_crad(z(a))*fock_crad(z(c)))
             bo(a,c)=0.25_wp*(fock_cscale(z(a))+fock_cscale(z(c)))*(1+erf((rc-r)/rv))
             bo(c,a)=bo(a,c)
-            if (present(grad)) then
+            if (with_grad) then
                db(a,c)=-0.5_wp*(fock_cscale(z(a))+fock_cscale(z(c)))*exp(-((rc-r)/rv)**2)/(sqrt(acos(-1.0_wp))*rv)
                db(c,a)=db(a,c)
             end if
@@ -69,7 +96,7 @@ subroutine exchange_terms(z,xyz,b,s,q,p,m,e,fp,fm,vsh,ds,grad)
          g=merge(1.3826597204_wp,sqrt(pg_fock_offdiag(l)*pg_fock_offdiag(t)),i==j)
          gx(i,j)=-0.125_wp*(0.15_wp+0.85_wp*erf(0.2_wp*r))/(r+exp(-kap*r)/(eta*g))
          gx(j,i)=gx(i,j)
-         if (present(grad).and.a/=c) then
+         if (with_grad.and.a/=c) then
             damp=exp(-kap*r)/(eta*g)
             den=r+damp
             num=0.34_wp*exp(-(0.2_wp*r)**2)/sqrt(acos(-1.0_wp))
@@ -78,23 +105,89 @@ subroutine exchange_terms(z,xyz,b,s,q,p,m,e,fp,fm,vsh,ds,grad)
          end if
       end do
    end do
-   ! Each channel is quadratic at fixed q: 2(E(Pa)+E(Pb)) = E(P)+E(M).
-   e=0.0_wp
-   dq=0.0_wp
-   call channel(b,s,p,q,gx,bo,lam,e,dq,fp,xyz,dg,db,ds,grad)
-   if (any(m/=0.0_wp)) then
-      call channel(b,s,m,q,gx,bo,lam,e,dq,fm,xyz,dg,db,ds,grad)
-   else
-      fm=0.0_wp
-   end if
-   if (present(vsh)) vsh=dq
-   if (present(ds)) ds=0.5_wp*(ds+transpose(ds))
-   ! Both channels' charge derivatives feed only the total-density Fock.
+end subroutine exchange_coefficients
+
+!> Directional derivative of the fixed-geometry exchange Fock matrices.
+!> The density and shell-charge directions are propagated analytically through
+!> the products and charge-dependent coefficients of exchange_terms.
+subroutine exchange_kernel(z,xyz,b,s,q,p,m,dq,dp,dm,dfp,dfm)
+   integer, intent(in) :: z(:)
+   real(wp), intent(in) :: xyz(:,:),s(:,:),q(:),p(:,:),m(:,:),dq(:),dp(:,:),dm(:,:)
+   type(gxtb_basis), intent(in) :: b
+   real(wp), intent(out) :: dfp(:,:,:),dfm(:,:,:)
+   real(wp), allocatable :: gx(:,:),bo(:,:),lam(:,:),ddq(:),ddm(:)
+   integer :: i,j,n
+   n=b%nao
+   allocate(ddq(b%nsh),ddm(b%nsh))
+   call exchange_coefficients(z,xyz,b,gx,bo,lam,.false.)
+   call channel_direction(b,s,p,q,gx,bo,lam,dq,dp,dfp,ddq)
+   call channel_direction(b,s,m,q,gx,bo,lam,dq,dm,dfm,ddm)
    do i=1,n
       do j=1,n
-         fp(i,j,1)=fp(i,j,1)-0.5_wp*s(i,j)*(dq(b%ao_shell(i))+dq(b%ao_shell(j)))
+         dfp(i,j,1)=dfp(i,j,1)-0.5_wp*s(i,j)*(ddq(b%ao_shell(i))+ddq(b%ao_shell(j))+ &
+            & ddm(b%ao_shell(i))+ddm(b%ao_shell(j)))
       end do
    end do
+end subroutine
+
+!> Linearize one channel's Fock and shell-charge potential at fixed geometry.
+subroutine channel_direction(b,s,p,q,gx,bo,lam,dq,dp,df,ddq)
+   type(gxtb_basis), intent(in) :: b
+   real(wp), intent(in) :: s(:,:),p(:,:),q(:),gx(:,:),bo(:,:),lam(:,:),dq(:),dp(:,:)
+   real(wp), intent(out) :: df(:,:,:),ddq(:)
+   real(wp), allocatable :: ps(:,:),sps(:,:),dps(:,:),dsps(:,:),d2ps(:,:),d2sps(:,:),tmp(:,:)
+   real(wp) :: k1,k2,k3,kb,ki,kj,dl,dr,dk1,dk2,dk3
+   real(wp) :: x1,x2,x3,x4
+   integer :: i,j,h,k,a,c,l,n
+   n=b%nao
+   allocate(ps(n,n),sps(n,n),dps(n,n),dsps(n,n),d2ps(n,n),d2sps(n,n),tmp(n,n))
+   call mctc_gemm(p,s,ps)
+   call mctc_gemm(s,ps,sps)
+   call mctc_gemm(dp,s,dps)
+   call mctc_gemm(s,dps,dsps)
+   df=0.0_wp
+   ddq=0.0_wp
+   d2ps=0.0_wp
+   d2sps=0.0_wp
+   do j=1,n
+      k=b%ao_shell(j)
+      c=b%shell_atom(k)
+      kj=pg_fock_kq(b%scf(k)%l+1)
+      do i=1,n
+         h=b%ao_shell(i)
+         a=b%shell_atom(h)
+         l=b%scf(h)%l
+         ki=pg_fock_kq(l+1)
+         x1=dps(i,j)*ps(j,i)+ps(i,j)*dps(j,i)
+         x2=dp(i,j)*sps(i,j)+p(i,j)*dsps(i,j)
+         x3=2*ps(i,j)*dps(i,j)
+         x4=dp(i,i)*sps(j,j)+p(i,i)*dsps(j,j)+dps(i,i)*ps(j,j)+ps(i,i)*dps(j,j)
+         kb=0.5_wp*bo(a,c)
+         df(i,j,2)=2*kb*dps(j,i)
+         dl=-lam(h,k)/16
+         dr=0.0_wp
+         if (h==k.and.l>0) dr=lam(h,k)/(8*(2*l+1))
+         k3=dl*(1-0.5_wp*(ki*q(h)+kj*q(k)))
+         dk3=-0.5_wp*dl*(ki*dq(h)+kj*dq(k))
+         dk1=-dr*ki*dq(h)
+         k1=gx(h,k)+dr*(1-ki*q(h))
+         k2=k1+k3
+         dk2=dk1+dk3
+         ddq(h)=ddq(h)-ki*(dr*(x1+x2)+0.5_wp*dl*(x2+x3+x4))
+         ddq(k)=ddq(k)-kj*0.5_wp*dl*(x2+x3+x4)
+         df(i,j,1)=df(i,j,1)+dk2*sps(i,j)+k2*dsps(i,j)
+         df(i,i,1)=df(i,i,1)+dk3*sps(j,j)+k3*dsps(j,j)
+         d2ps(i,j)=d2ps(i,j)+2*(dk1*ps(j,i)+k1*dps(j,i)+dk3*ps(i,j)+k3*dps(i,j))
+         d2ps(i,i)=d2ps(i,i)+2*(dk3*ps(j,j)+k3*dps(j,j))
+         d2sps(i,j)=d2sps(i,j)+dk2*p(i,j)+k2*dp(i,j)
+         d2sps(j,j)=d2sps(j,j)+dk3*p(i,i)+k3*dp(i,i)
+      end do
+   end do
+   call mctc_gemm(s,d2sps,d2ps,beta=1.0_wp)
+   call mctc_gemm(d2ps,s,df(:,:,1),beta=1.0_wp)
+   call mctc_gemm(df(:,:,2),s,tmp)
+   df(:,:,2)=0.5_wp*(tmp+transpose(tmp))
+   df(:,:,1)=0.5_wp*(df(:,:,1)+transpose(df(:,:,1)))
 end subroutine
 
 subroutine channel(b,s,p,q,gx,bo,lam,e,dq,f,xyz,dg,db,ds,grad)
