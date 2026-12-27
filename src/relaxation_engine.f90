@@ -389,6 +389,10 @@ subroutine fire &
       endif
    endif
 
+   ! Native --ohess must not treat a failed minimisation as a usable
+   ! frequency geometry.  Preserve the legacy --opt status behaviour.
+   if (set%runtyp == p_run_ohess .and. .not.converged) fail = .true.
+
    ! save optimized geometry
    call mol%copy(molopt)
    call mol%update
@@ -803,6 +807,9 @@ subroutine l_ancopt &
             "FAILED TO CONVERGE GEOMETRY OPTIMIZATION IN",iter,"CYCLES"
       endif
    endif
+
+   ! L-ANCopt may exhaust its own native cycle budget independently of --cycles.
+   if (set%runtyp == p_run_ohess .and. .not.converged) fail = .true.
 
    ! save optimized geometry (explicit copy, see the note above)
    call mol%copy(molopt)

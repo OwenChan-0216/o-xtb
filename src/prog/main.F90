@@ -1358,10 +1358,8 @@ contains
             ! frequency analysis anyway would reuse the calculator the failed
             ! optimisation left behind and produce a misleading cascade
             ! (`Could not generate lattice points` / `Setup of Coulomb
-            ! evaluator failed`).  The native `--ohess` continues after a
-            ! failed geometry optimisation and still writes the frequency
-            ! files; aborting cleanly here is a deliberate deviation (recorded
-            ! in the design document).
+            ! evaluator failed`). Native --ohess also stops before frequencies
+            ! when its optimizer reports failure through the murks flag.
             if (lres%converged) then
             if (acc_was_set) lvset%engine%acc = set%acc
             lvset%engine%etemp = set%etemp

@@ -1,6 +1,7 @@
 ! This file is part of xtb.
 !
 ! Copyright (C) 2017-2020 Stefan Grimme
+! Modified by the o-xtb landscape task suite, 2026.
 !
 ! xtb is free software: you can redistribute it and/or modify it under
 ! the terms of the GNU Lesser General Public License as published by
@@ -604,6 +605,10 @@ subroutine ancopt(env,ilog,mol,chk,calc, &
             "FAILED TO CONVERGE GEOMETRY OPTIMIZATION IN",iter,"ITERATIONS"
       endif
    endif
+
+   ! Native --ohess must not treat a failed minimisation as a usable
+   ! frequency geometry.  Preserve the legacy --opt status behaviour.
+   if (set%runtyp == p_run_ohess .and. .not.converged) fail = .true.
 
    call mol%copy(molopt)
    if (present(iter_needed)) then
