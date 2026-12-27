@@ -97,6 +97,7 @@ list(APPEND srcs
   "${dir}/gfn_prparam.f90"
   "${dir}/grad_core.f90"
   "${dir}/header.f90"
+  "${dir}/hessian_request.f90"
   "${dir}/hessian.F90"
   "${dir}/hlex.f90"
   "${dir}/ifind.f90"

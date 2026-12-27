@@ -83,8 +83,10 @@ module xtb_landscape_engine
       & p_landscape_restart_off, p_landscape_restart_pin, p_landscape_restart_warm, &
       & landscape_restart_name, landscape_log_failed, landscape_value_present
    use xtb_landscape_coords, only : geometry_pack
+   use xtb_hessian_request, only : hessian_request, new_hessian_request, hess_numerical
+   use xtb_landscape_constraints, only : landscape_frozen_mask
    use xtb_landscape_hessian, only : landscape_hessian_provider, &
-      & landscape_numerical_hessian_provider, landscape_model_hessian_provider, &
+      & landscape_numerical_hessian_provider, landscape_model_hessian_provider, landscape_hessian_file, &
       & new_landscape_hessian_provider
    implicit none(type, external)
    private
@@ -153,6 +155,8 @@ module xtb_landscape_engine
       class(landscape_energy_model), allocatable :: model
       !> Hessian provider
       class(landscape_hessian_provider), allocatable :: hp
+      !> Effective request of the last calculator-backed Hessian build.
+      type(hessian_request) :: last_hessian
       !> Run-time control forwarded to the single point driver
       type(landscape_engine_control) :: ctrl
       !> Deterministic reference wavefunction of the restart policy
@@ -277,6 +281,7 @@ subroutine engine_destroy(self)
    if (allocated(self%calc)) deallocate(self%calc)
    if (allocated(self%model)) deallocate(self%model)
    if (allocated(self%hp)) deallocate(self%hp)
+   self%last_hessian = hessian_request()
    if (allocated(self%cache_xyz)) deallocate(self%cache_xyz)
    if (allocated(self%cache_gradient)) deallocate(self%cache_gradient)
    if (allocated(self%cache_at)) deallocate(self%cache_at)
@@ -656,7 +661,7 @@ end subroutine engine_apply_restart
 !> An attached analytic potential takes precedence; otherwise the Hessian
 !> provider (default: central finite differences) is used.  The result is
 !> always symmetrised before it is returned.
-subroutine engine_hessian(self, env, mol, chk, hess, fail, step, final_err)
+subroutine engine_hessian(self, env, mol, chk, hess, fail, step, final_err, projection)
    character(len=*), parameter :: source = 'landscape_engine_hessian'
    !> Engine
    class(landscape_engine), intent(inout) :: self
@@ -675,6 +680,10 @@ subroutine engine_hessian(self, env, mol, chk, hess, fail, step, final_err)
    !> Residual error estimate of the numerical Hessian
    real(wp), intent(out), optional :: final_err
 
+   !> Projection performed by the consumer after obtaining the raw matrix.
+   character(*), intent(in), optional :: projection
+   character(:), allocatable :: policy, provider_name
+   logical, allocatable :: fixed_xyz(:)
    real(wp), allocatable :: x(:)
    real(wp) :: step_used, err
    integer :: nlog
@@ -702,7 +711,23 @@ subroutine engine_hessian(self, env, mol, chk, hess, fail, step, final_err)
          fail = .true.
          return
       end if
-      call set_numerical_accuracy(self)
+      ! Bind at evaluation, not factory creation: steps may be overridden and
+      ! a provider may be reused for different geometries. Suite FD always
+      ! displaces all atoms, including fixed atoms; constraints act separately.
+      provider_name = 'custom'
+      if (allocated(self%hp%name)) provider_name = self%hp%name
+      policy = 'raw-cartesian'
+      if (present(projection)) policy = projection
+      fixed_xyz = landscape_frozen_mask(mol%n)
+      call new_hessian_request(self%last_hessian, provider_name, step_used, &
+         & self%ctrl%hess_acc, policy, landscape_restart_name(self%ctrl%restart_mode), &
+         & mol%n, fixed=fixed_xyz(::3))
+      select type (hp => self%hp)
+      type is (landscape_numerical_hessian_provider)
+         hp%sccacc = self%last_hessian%scf_accuracy
+      type is (landscape_hessian_file)
+         if (allocated(hp%filename)) self%last_hessian%filename = hp%filename
+      end select
       ! Start the differentiation sequence from the configured restart state so
       ! that the whole Hessian is evaluated under a single, consistent policy.
       call self%apply_restart(env, mol, chk)
@@ -712,7 +737,7 @@ subroutine engine_hessian(self, env, mol, chk, hess, fail, step, final_err)
       ! refuses (unknown source, unsupported approximation) must not be
       ! mistaken for a successful call.
       nlog = env%nLog
-      call self%hp%compute(env, mol, chk, self%calc, hess, step_used, &
+      call self%hp%compute(env, mol, chk, self%calc, hess, self%last_hessian%step, &
          & self%ctrl%odlr, err)
       if (landscape_log_failed(env, nlog)) then
          fail = .true.
@@ -728,9 +753,7 @@ subroutine engine_hessian(self, env, mol, chk, hess, fail, step, final_err)
       ! `step` argument as unused (`types/hessian.f90`).  The counter is the
       ! same fact as the `Hessians` line of `report`, so the unused notice
       ! cannot contradict the printed count.
-      if (allocated(self%hp%name)) then
-         if (self%hp%name == 'numerical') self%n_hess_fd = self%n_hess_fd + 1
-      end if
+      if (self%last_hessian%source_id == hess_numerical) self%n_hess_fd = self%n_hess_fd + 1
    else
       call env%error("landscape engine has neither a calculator nor an energy model", &
          & source)

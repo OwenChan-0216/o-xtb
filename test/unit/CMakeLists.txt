@@ -3866,6 +3866,16 @@ set_tests_properties(
 # `cmake -P` script.
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
+# B3 Hessian service: same-geometry Cartesian matrix agreement, projected
+# frequency/mode agreement through the file provider, and failed --ohess
+# artifact suppression.  The Python check uses only the standard library.
+add_test(NAME "xtb/landscape-hessian-service" COMMAND "${Python3_EXECUTABLE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/landscape_hessian_service_check.py"
+  "$<TARGET_FILE:${XTB_EXE_NAME}>" "${LANDSCAPE-H2O}"
+  "${CMAKE_CURRENT_BINARY_DIR}/landscape-hessian-service")
+set_tests_properties("xtb/landscape-hessian-service" PROPERTIES
+  ENVIRONMENT "XTBPATH=${PROJECT_SOURCE_DIR};OMP_NUM_THREADS=1")
+
 # Independent axtb reference; CTest runs in the test/unit binary directory.
 configure_file("../inputs/gxtb/moments.dat" "gxtb-moments.dat" COPYONLY)
 configure_file("../inputs/gxtb/geometry.dat" "gxtb-geometry.dat" COPYONLY)

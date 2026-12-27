@@ -18,6 +18,7 @@
 ! along with xtb.  If not, see <https://www.gnu.org/licenses/>.
 
 module xtb_hessian
+   use xtb_hessian_request, only : hessian_request, new_hessian_request
    use xtb_mctc_accuracy, only : wp
    use xtb_freq_io, only : rdhess, wrhess, writeHessianOut, &
       & write_tm_vibspectrum, g98fake, g98fake2, rddipd
@@ -84,7 +85,7 @@ subroutine numhess( &
    type(TRestart) :: chk
    type(scc_results) :: sccr,sccl
    real(wp) :: rij(3),step,zpve,t1,t0,dumi,dum,xsum
-   real(wp) :: dumj,acc,w0,w1,step2,aa,bb,cc,scalh,hof,h298
+   real(wp) :: dumj,acc,w0,w1,aa,bb,cc,scalh,hof,h298
    real(wp) :: sum1,sum2,trdip(3),dipole(3)
    real(wp) :: trpol(3),sl(3,3)
    integer  :: n3,i,j,k,ic,jc,ia,ja,ii,jj,info,lwork,a,b,ri,rj
@@ -117,6 +118,8 @@ subroutine numhess( &
    real(wp) :: final_err
 
    type(TMolecule) :: tmol
+   type(hessian_request) :: request
+   integer :: nfrozen
 
    logical :: ex,rd,restart
    integer :: ich ! file handle
@@ -127,7 +130,7 @@ subroutine numhess( &
 
    n3=3*mol%n
    call res%allocate(mol%n)
-   res%n3true = n3-3*freezeset%n
+   ! Set the active dimension below, after resolving the displacement mask.
 
    allocate(hss(n3*(n3+1)/2),hsb(n3*(n3+1)/2),h(n3,n3),htb(n3,n3),hbias(n3,n3), &
       & gl(3,mol%n),isqm(n3),dipd(3,n3), amass_amu(n3), &
@@ -155,6 +158,25 @@ subroutine numhess( &
    scalh=set%scale_hess
 
    restart=accepts_host_restart(calc)
+   call new_hessian_request(request, 'numerical', step, acc, &
+      & merge('fixed-rotation', 'translation-rt', fixset%n > 0), &
+      & merge('host-restart', 'cold-start  ', restart), mol%n)
+   do a = 1, freezeset%n
+      if (freezeset%atoms(a) < 1 .or. freezeset%atoms(a) > mol%n) then
+         call env%error('Invalid frozen atom in Hessian request', source)
+         return
+      end if
+      request%frozen(freezeset%atoms(a)) = .true.
+   end do
+   do a = 1, fixset%n
+      if (fixset%atoms(a) < 1 .or. fixset%atoms(a) > mol%n) then
+         call env%error('Invalid fixed atom in Hessian request', source)
+         return
+      end if
+      request%fixed(fixset%atoms(a)) = .true.
+   end do
+   nfrozen = count(request%frozen)
+   res%n3true = n3 - 3*nfrozen
    call calc%singlepoint(env, mol, chk0, 0, restart, res%etot, res%grad, sr, egap, sccr)
    call env%check(exitRun)
    if (exitRun) return
@@ -167,7 +189,7 @@ subroutine numhess( &
    write(env%unit,'(''SCC accuracy         :'',F10.5)') acc
    write(env%unit,'(''Hessian scale factor :'',F10.5)') scalh
    write(env%unit,'(''frozen atoms in %    :'',F10.5,i5)') &
-      & real(freezeset%n,wp)/real(mol%n,wp)*100,freezeset%n
+      & real(nfrozen,wp)/real(mol%n,wp)*100,nfrozen
 
    res%gnorm = norm2(res%grad)
    write(env%unit,'(''RMS gradient         :'',F10.5)', advance='no') res%gnorm
@@ -181,8 +203,7 @@ subroutine numhess( &
    end if
 
    res%linear = mol%linear
-   step2=0.5_wp/step
-   calc%accuracy=acc ! set SCC accuracy for numerical Hessian !
+   calc%accuracy = request%scf_accuracy
 
    h = 0.0_wp
    htb = 0.0_wp
@@ -191,16 +212,21 @@ subroutine numhess( &
 !! ========================================================================
 !  Hessian part -----------------------------------------------------------
 
+   if (set%o1numhess .and. nfrozen > 0) then
+      call env%error('ODLR Hessian does not support frozen displacements', source)
+      calc%accuracy = set%acc
+      return
+   end if
    if (set%o1numhess) then
       h = 0.0_wp
       dipd = 0.0_wp
       pold = 0.0_wp
       indx = [(i, i = 1, mol%n)]
       if (set%elprop == p_elprop_alpha) then
-         call calc%hessian(env, mol, chk0, indx, step, h, dipd, dalphadr, &
+         call calc%hessian(env, mol, chk0, indx, request%step, h, dipd, dalphadr, &
             & odlr=.true., final_err=final_err)
       else
-         call calc%hessian(env, mol, chk0, indx, step, h, dipd, odlr=.true., final_err=final_err)
+         call calc%hessian(env, mol, chk0, indx, request%step, h, dipd, odlr=.true., final_err=final_err)
       end if
       call env%check(exitRun)
       if (exitRun) then
@@ -208,25 +234,25 @@ subroutine numhess( &
          return
       end if
       write(env%unit, '(A,1X,ES12.4)') "Error norm for predicted gradient (ODLR Hessian):", final_err
-   else if(freezeset%n.gt.0) then
-      ! for frozfc of about 10 the frozen modes
-      ! approach 5000 cm-1, i.e., come too close to
-      ! the real ones
-      nonfrozh=mol%n-freezeset%n
-      do a = 1,mol%n
-         res%freq(3*(a-1)+1:3*(a-1)+3)=float(a)
-      enddo
-      do a=1,freezeset%n
-         k = freezeset%atoms(a)
-         res%freq(3*(k-1)+1:3*(k-1)+3)=k*100000.0_wp
-      enddo
-      call sortind(3*mol%n,res%freq)
-      do a=1,nonfrozh
-         indx(a)=int(res%freq(3*a))
-      enddo
-      do a=nonfrozh+1,mol%n
-         indx(a)=int(res%freq(3*a)/100000.0_wp)
-      enddo
+   else if (nfrozen > 0) then
+      ! `freezeset` is the native Hessian freeze mask, distinct from the
+      ! landscape's `$fix` mask.  Build the calculator's packed atom list
+      ! directly from the complete request mask, avoiding assumptions about
+      ! the number or ordering of frozen atoms.
+      nonfrozh = mol%n - nfrozen
+      i = 0
+      do a = 1, mol%n
+         if (.not. request%frozen(a)) then
+            i = i + 1
+            indx(i) = a
+         end if
+      end do
+      do a = 1, mol%n
+         if (request%frozen(a)) then
+            i = i + 1
+            indx(i) = a
+         end if
+      end do
       res%freq(:) = 0.0_wp
       write(*,'(''atoms frozen in Hessian calc.:'',10i4)') &
          & indx(nonfrozh+1:mol%n)
@@ -234,7 +260,7 @@ subroutine numhess( &
       h = 0.0_wp
       dipd = 0.0_wp
       pold = 0.0_wp
-      call calc%hessian(env, mol, chk0, indx(:nonfrozh), step, h, dipd)
+      call calc%hessian(env, mol, chk0, indx(:nonfrozh), request%step, h, dipd)
    else
 !! ------------------------------------------------------------------------
 !  normal case
@@ -243,7 +269,7 @@ subroutine numhess( &
       dipd = 0.0_wp
       pold = 0.0_wp
       indx = [(i, i = 1, mol%n)]
-      call calc%hessian(env, mol, chk0, indx, step, h, dipd)
+      call calc%hessian(env, mol, chk0, indx, request%step, h, dipd)
       call env%check(exitRun)
       if (exitRun) then
          calc%accuracy=set%acc
@@ -266,9 +292,9 @@ subroutine numhess( &
          call calc_intensity%writeInfo(env%unit, mol)
          write(env%unit, '(a)') "Calculating vibrational intensities using PTB ..."
          if (set%elprop == p_elprop_alpha) then
-            call calc_intensity%hessian(env, mol, chk0, indx, step, h_dummy, dipd, dalphadr)
+            call calc_intensity%hessian(env, mol, chk0, indx, request%step, h_dummy, dipd, dalphadr)
          else
-            call calc_intensity%hessian(env, mol, chk0, indx, step, h_dummy, dipd)
+            call calc_intensity%hessian(env, mol, chk0, indx, request%step, h_dummy, dipd)
          end if
          write(env%unit, '(a)') "... done."
 
@@ -287,7 +313,7 @@ subroutine numhess( &
         h = h + hbias !h is biased
    end if
 
-   if(freezeset%n.gt.0)then
+   if (nfrozen > 0) then
       ! inverse mass array
       do a = 1, mol%n
          ia = indx(a)
@@ -348,7 +374,7 @@ subroutine numhess( &
       enddo
    endif
 
-   if (mol%n > 1 .and. freezeset%n == 0 .and. .not. set%periodic) then
+   if (mol%n > 1 .and. nfrozen == 0 .and. .not. set%periodic) then
       call compliance_driver(env, mol, res%hess)
       call env%check(exitRun)
       if (exitRun) return
@@ -402,7 +428,7 @@ subroutine numhess( &
    ! Cartesian coordinates. This is equivalent to transforming the
    ! mass-weighted Hessian to its 3N-6 (3N-5 for linear molecules)
    ! vibrational subspace before diagonalization.
-   if (fixset%n > 0) then
+   if (any(request%fixed)) then
       ! Fixed coordinates remove overall translation. Project the fixed
       ! Cartesian directions together with the rotations about axes through
       ! all fixed atoms.
@@ -503,7 +529,7 @@ subroutine numhess( &
    isqm = 0.0_wp
    if (mol%n > 1) then
       kend=0
-      if (freezeset%n == 0) then
+      if (nfrozen == 0) then
          ! number of rot/trans (and fixed) modes removed by the projection
          kend=nproj
          if (nzero < kend) then
@@ -515,7 +541,7 @@ subroutine numhess( &
             h(1:n3,k)=res%hess(1:n3,izero(k))
             isqm(  k)=res%freq(izero(k))
          enddo
-      else if (freezeset%n <= 2) then
+      else if (nfrozen <= 2) then
          ! for systems with one fixed atom, there should be 2 and 3 degrees of freedom for linear and non-linear systems, respectively
          ! for systems with two fixed atoms, there should be 0 and 1 degrees of freedom for linear and non-linear systems, respectively
          ! for linear systems with more than two fixed atoms, there should be 0 degrees of freedom

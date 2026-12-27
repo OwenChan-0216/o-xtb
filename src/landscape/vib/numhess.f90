@@ -47,6 +47,7 @@ module xtb_landscape_vib_numhess
    use xtb_type_restart, only : TRestart
    use xtb_type_calculator, only : TCalculator
    use xtb_landscape_settings, only : landscape_vib_settings
+   use xtb_landscape_vib_modes, only : landscape_vib_linear_geometry
    use xtb_landscape_engine, only : landscape_engine, new_landscape_engine, &
       & landscape_hessian_provider, new_landscape_hessian_provider
    implicit none(type, external)
@@ -143,7 +144,8 @@ subroutine landscape_vib_hessian(env, mol, chk, calc, settings, hess, energy, &
    end if
 
    call engine%hessian(env, mol, chk, hess, hess_fail, step=settings%engine%hess_step, &
-      & final_err=final_err)
+      & final_err=final_err, projection=merge('mass-weighted-rt', 'raw-cartesian   ', &
+      & settings%project_tr .and. .not.landscape_vib_linear_geometry(mol%xyz, settings%linear_tol)))
    if (hess_fail) then
       call env%error("landscape frequency analysis: the "//&
          & trim(settings%hessian_source)//" Hessian provider failed", source)

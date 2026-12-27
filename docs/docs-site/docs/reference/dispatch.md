@@ -109,6 +109,69 @@ The suite refuses xcontrol `$opt` because it would otherwise be an ignored knob;
 
 `--hess` asks the native route for Hessian/frequencies; `--lvib` asks the suite's vibration task; `--ohess` first optimizes and then performs frequency analysis on its selected engine route. Task-specific `--lvib-*` settings belong to `--lvib`; for fine control after optimization, use two runs on the optimized geometry rather than assuming `--ohess` accepts every vibration setting. The routes write overlapping historical names (`hessian`, `vibspectrum`, `g98.out` and related files), so use separate working directories when comparing them. File existence alone does not identify which route created a result.
 
+#### Hessian source and projection are part of the route
+
+Since 0.7.3 the two routes share a Hessian request (`src/hessian_request.f90`)
+with the source, effective displacement in bohr, SCF accuracy, fixed and frozen
+atom masks, restart policy and consumer projection. This does not replace the
+calculator or turn a model Hessian into a numerical one. In particular, the
+g-xTB backend uses analytic gradients and **numerical** second derivatives.
+
+The native `--hess` path has no `--l*-hessian` provider selector: it calculates its
+numerical Hessian through the native calculator route. The suite's default
+`hessian_source` is `numerical` (including `--lvib` and the frequency half of
+suite `--ohess`). Suite tasks that request a Hessian can instead select
+`numerical`, `model`, or `file` with their task-specific `--l*-hessian`
+option. `model` is the existing Lindh-D2 model Hessian, not a numerical
+calculation; `file` reads the named TURBOMOLE-format Hessian and errors if the
+file is missing, malformed, or not supplied. `--l*-hessian-file` is only
+consumed with source `file`; naming it with another source does not make that
+source read the file (the CLI reports the unused combination).
+
+For the suite numerical provider, the default central-difference displacement
+is 0.005 bohr and the displaced-point SCC accuracy is 0.3. It forms gradient
+differences for the Cartesian columns (6N displaced single-point evaluations),
+then symmetrizes the matrix. These flags tune that suite provider; they do not
+change native `--hess`. Native `--hess` and suite `--lvib` can therefore differ
+even at the same geometry: they have separate Hessian/projection implementations,
+and their frequencies are not a byte-for-byte compatibility promise.
+
+The two `hessian` files are **not raw finite differences**. For a nonlinear
+molecule without constraints, both paths normally project translations and
+rotations in mass-weighted coordinates, then write the Cartesian matrix.
+The suite handles linear molecules separately by classifying rigid modes;
+the native route uses `projectHessian`. Compare raw matrices before projection
+at the calculator boundary, then compare frequencies and mode subspaces under
+the same projection. For nonstationary geometries, match displaced-point SCF
+accuracy and reference state before attributing any discrepancy to projection.
+
+`$fix atoms:` and `$fix freeze:` must not be conflated. The suite's supported
+frozen-atom mask is based on `$fix atoms:`. Calculator gradients for those
+atoms are zero, but a displacement can still probe a fixed coordinate. Do not
+assume that mixed derivatives vanish after symmetrization. Accepted optimization
+geometries keep fixed atoms in place. The suite vibration task
+does not implement native `$fix freeze:` semantics. Native `--hess` uses the
+native freeze handling, so results with either `$fix` form need route-specific
+interpretation. Separately, suite TS bands and IRC reject `$fix`; that does
+not imply the same restriction for single-ended searches or optimization.
+
+Suite restart policy is its own setting (default `off`; alternatives `pin`
+and `warm`). In suite numerical Hessian construction, each positive and
+negative displacement starts from the same incoming wavefunction, rather than
+from the preceding displaced point. This controls the differentiation sequence;
+it does not establish equivalence to native restart behavior or mean that all
+other task state is reset. Use isolated working directories for comparisons,
+particularly when stale restart files or overlapping output names are present.
+
+Since 0.7.3, **both native and suite `--ohess` stop on optimization failure**.
+A nonconverged optimization does not start a new frequency analysis. Existing
+files from earlier jobs may still be present: check the exit status and use a
+fresh directory. The standalone native `--opt` exit convention is unchanged.
+A successful optimization does not guarantee successful frequency analysis:
+source/file errors and vibration-analysis failures still terminate the chain.
+The task bridge and exit/status reporting are in `src/prog/main.F90`; do not
+infer success merely from a generated file.
+
 ### Geometry paths and independent commands
 
 The ordinary CLI accepts a geometry path and options; preserve this positional form and its input conversion/default resolution. Namespace-aware names may be prefixed, but legacy text/result names are not globally renamed. In particular, test existing files and namespace collisions before changing ownership.

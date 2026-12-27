@@ -167,6 +167,9 @@ subroutine test_numerical_vs_calculator(error)
    real(wp), allocatable :: reference(:, :), hess(:, :), dipgrad(:, :)
    real(wp), allocatable :: xyz_saved(:, :)
    real(wp) :: accuracy, final_err, deviation
+   type(landscape_engine) :: engine
+   type(landscape_engine_control) :: ctrl
+   logical :: failed
    integer, allocatable :: list(:)
    integer :: i, n
 
@@ -206,6 +209,38 @@ subroutine test_numerical_vs_calculator(error)
    if (allocated(error)) return
    call check(error, calc%accuracy, accuracy)
    if (allocated(error)) return
+
+   ! Also exercise the shared request through the actual engine. The call-site
+   ! step overrides the engine default; neither path projects the raw matrix.
+   ctrl%hess_step = 0.008_wp
+   ctrl%hess_acc = 0.01_wp
+   call new_landscape_engine(engine, ctrl)
+   call engine%set_calculator(calc)
+   reference = 0.0_wp
+   dipgrad = 0.0_wp
+   calc%accuracy = ctrl%hess_acc
+   call calc%hessian(env, mol, chk, list, 0.0025_wp, reference, dipgrad)
+   calc%accuracy = accuracy
+   reference = 0.5_wp*(reference + transpose(reference))
+   call engine%hessian(env, mol, chk, hess, failed, step=0.0025_wp)
+   call check(error, .not.failed, 'engine Hessian failed')
+   if (allocated(error)) return
+   call check(error, maxval(abs(hess-reference)) < 1.0e-8_wp, 'engine changed the raw Hessian')
+   if (allocated(error)) return
+   call check(error, engine%last_hessian%step, 0.0025_wp)
+   if (allocated(error)) return
+   call check(error, engine%last_hessian%scf_accuracy, ctrl%hess_acc)
+   if (allocated(error)) return
+   call check(error, engine%last_hessian%source, 'numerical')
+   if (allocated(error)) return
+   call check(error, engine%last_hessian%projection, 'raw-cartesian')
+   if (allocated(error)) return
+   call check(error, engine%last_hessian%restart, 'off')
+   if (allocated(error)) return
+   call check(error, size(engine%last_hessian%frozen), nat)
+   if (allocated(error)) return
+   call check(error, .not.any(engine%last_hessian%frozen))
+   call engine%destroy()
 
 end subroutine test_numerical_vs_calculator
 

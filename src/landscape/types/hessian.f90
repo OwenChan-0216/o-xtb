@@ -70,6 +70,7 @@
 !> and Hessian matrix elements in hartree/bohr^2.  The returned Hessian is
 !> dense and exactly symmetric.
 module xtb_landscape_hessian
+   use xtb_hessian_request, only : hessian_source_id, hess_numerical, hess_model, hess_file
    use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
 !$ use omp_lib, only : omp_set_num_threads, omp_get_max_threads
    use xtb_mctc_accuracy, only : wp
@@ -243,12 +244,7 @@ pure function landscape_hessian_source_known(source) result(known)
    !> True if the name can be resolved by `new_landscape_hessian_provider`
    logical :: known
 
-   select case (landscape_lowercase(source))
-   case ('numerical', 'model', 'file')
-      known = .true.
-   case default
-      known = .false.
-   end select
+   known = hessian_source_id(landscape_lowercase(source)) /= 0
 
 end function landscape_hessian_source_known
 
@@ -279,9 +275,10 @@ subroutine new_landscape_hessian_provider(env, source, provider, sccacc, filenam
    integer, intent(in), optional :: jobs
 
    real(wp) :: scc_accuracy
-   integer :: n_jobs, n_threads
+   integer :: n_jobs, n_threads, source_id
    character(len=200) :: buffer
 
+   source_id = hessian_source_id(landscape_lowercase(source))
    scc_accuracy = 0.3_wp
    if (present(sccacc)) scc_accuracy = sccacc
    n_jobs = 1
@@ -300,8 +297,8 @@ subroutine new_landscape_hessian_provider(env, source, provider, sccacc, filenam
    ! the notice cannot be forgotten by a task; an unknown source is refused
    ! below and gets no second message.
    if (present(filename)) then
-      if (len_trim(filename) > 0 .and. landscape_hessian_source_known(source)) then
-         if (landscape_lowercase(source) /= 'file') then
+      if (len_trim(filename) > 0 .and. source_id /= 0) then
+         if (source_id /= hess_file) then
             call env%warning("--l*-hessian-file is ignored: the Hessian source '"// &
                & landscape_lowercase(source)//"' reads no file (only "// &
                & "'--l*-hessian file' does); the name has no effect on this run", &
@@ -310,8 +307,8 @@ subroutine new_landscape_hessian_provider(env, source, provider, sccacc, filenam
       end if
    end if
 
-   select case (landscape_lowercase(source))
-   case ('numerical')
+   select case (source_id)
+   case (hess_numerical)
       ! Refuse a worker count this build cannot deliver instead of ignoring it;
       ! `1` needs no process creation and always works.
       if (n_jobs > 1) then
@@ -355,11 +352,11 @@ subroutine new_landscape_hessian_provider(env, source, provider, sccacc, filenam
       end select
       provider%name = 'numerical'
       provider%exact = .false.
-   case ('model')
+   case (hess_model)
       allocate(landscape_model_hessian_provider :: provider)
       provider%name = 'model'
       provider%exact = .false.
-   case ('file')
+   case (hess_file)
       if (.not. present(filename)) then
          call env%error("the Hessian source 'file' requires a file name", source_name)
          return
