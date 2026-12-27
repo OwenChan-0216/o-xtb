@@ -16,6 +16,7 @@ list(APPEND srcs
   "${dir}/revd4.f90"
   "${dir}/fixed.f90"
   "${dir}/scf.f90"
+  "${dir}/response.f90"
   "${dir}/gradient.f90"
   "${dir}/calculator.f90"
 )

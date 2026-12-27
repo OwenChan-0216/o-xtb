@@ -8,10 +8,11 @@ module xtb_gxtb_scf
    use xtb_mctc_blas, only : mctc_gemm
    use xtb_mctc_lapack, only : lapack_sygv,lapack_getrf,lapack_getrs
    use xtb_type_environment, only : TEnvironment
-   use xtb_gxtb_fixed, only : fixed_geometry,prepare_fixed,initial_fock,evaluate_fixed
+   use xtb_gxtb_fixed, only : fixed_geometry,prepare_fixed,initial_fock,evaluate_fixed, &
+      & matches_fixed_geometry,neutral_electrons
    implicit none
    private
-   public :: scf_options,scf_result,run_gxtb_scf,diis_weights
+   public :: scf_options,scf_result,run_gxtb_scf,diis_weights,validate_response_reference
    real(wp), parameter :: kb=3.166808578545117e-6_wp ! program Eh/K
 
    !> Molecular SCF parameters. Negative one selects parity for the spin.
@@ -24,6 +25,11 @@ module xtb_gxtb_scf
    !> restricted jobs. Density, orbitals and mixed Fock are from the same
    !> diagonalization. entropy_term is -T*S (Eh), already included in energy.
    type :: scf_result
+      !> Identity of the converged reference only (bohr, e, K).
+      integer :: resolved_uhf=-1
+      integer, allocatable :: atoms(:)
+      real(wp), allocatable :: coordinates(:,:)
+      real(wp) :: charge=0.0_wp,temperature=0.0_wp
       logical :: converged=.false.
       integer :: iterations=0, fallbacks=0
       real(wp) :: energy=0.0_wp, core=0.0_wp, terms(14)=0.0_wp, entropy_term=0.0_wp
@@ -282,7 +288,11 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res)
       emet=emet.or.abs(de)<1.e-6_wp*opts%accuracy
       rmet=rmet.or.(it>1.and.res%residual(it)<2.e-5_wp*opts%accuracy)
       res%converged=emet.and.rmet
-      if (res%converged) return
+      if (res%converged) then
+         res%atoms=z; res%coordinates=xyz; res%resolved_uhf=uhf
+         res%charge=charge; res%temperature=opts%temperature
+         return
+      end if
       hist%enabled=hist%enabled.or.it>=3.or.abs(de)<1.e-12_wp
       raw(:,:,1)=sum(f(:,:,:6),dim=3)+sum(f(:,:,8:14),dim=3)
       if (ns==2) then
@@ -292,5 +302,94 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res)
       end if
    end do
    call env%error('g-xTB SCF iteration limit reached','run_gxtb_scf')
+end subroutine
+
+!> Check the cold full-spectrum reference before differentiating it.
+!> The SCF's two latched tests are not a bound on the final Fock mismatch.
+!> Reject stale snapshots and require a stationary reference (Eh); never
+!> tighten the requested accuracy, change temperature (K) or re-solve here.
+subroutine validate_response_reference(env,state,ref,temperature)
+   type(TEnvironment), intent(inout) :: env
+   type(fixed_geometry), intent(in) :: state
+   type(scf_result), intent(in) :: ref
+   real(wp), intent(in) :: temperature
+   real(wp), parameter :: ftol=1.e-8_wp
+   real(wp), allocatable :: p(:,:),m(:,:),parts(:,:,:),f(:,:),work(:,:),checkmat(:,:),spin(:,:)
+   real(wp) :: energy(14),nel,target(2),ts,factor
+   real(wp), allocatable :: expected(:)
+   integer :: n,ns,s,it,i,uhf
+   logical :: failed
+   if (.not.allocated(ref%electrons)) goto 900
+   if (.not.ref%converged.or..not.allocated(ref%atoms).or..not.allocated(ref%coordinates) &
+      & .or..not.allocated(ref%overlap).or..not.allocated(ref%density).or..not.allocated(ref%coeff) &
+      & .or..not.allocated(ref%eps).or..not.allocated(ref%occupations).or..not.allocated(ref%mixed)) goto 900
+   n=size(ref%overlap,1); ns=size(ref%density,3); it=ref%iterations
+   if (n<1.or.ns<1.or.ns>2.or.it<1.or.it>size(ref%occupations,3)) goto 900
+   if (size(ref%electrons,1)/=ns.or.size(ref%electrons,2)<it) goto 900
+   if (.not.all(ieee_is_finite(ref%electrons(:,it)))) goto 900
+   if (any(shape(ref%coeff)/=[n,n,ns]).or.any(shape(ref%density)/=[n,n,ns]) &
+      & .or.any(shape(ref%mixed)/=[n,n,ns]).or.any(shape(ref%eps)/=[n,ns]) &
+      & .or.size(ref%occupations,1)/=n.or.size(ref%occupations,2)/=ns) goto 900
+   if (.not.all(ieee_is_finite([temperature,ref%temperature,ref%charge])).or. &
+      & .not.all(ieee_is_finite(ref%coordinates)).or..not.all(ieee_is_finite(ref%overlap)).or. &
+      & .not.all(ieee_is_finite(ref%density)).or..not.all(ieee_is_finite(ref%coeff)).or. &
+      & .not.all(ieee_is_finite(ref%mixed)).or..not.all(ieee_is_finite(ref%eps)).or. &
+      & .not.all(ieee_is_finite(ref%occupations(:,:,it)))) goto 900
+   if (temperature<0.0_wp.or.temperature/=ref%temperature) goto 900
+   if (.not.matches_fixed_geometry(state,ref%atoms,ref%coordinates,ref%charge,ref%overlap)) goto 900
+   ! Reuse the SCF occupation convention, including the neutral-table
+   ! fractional populations. A temperature label alone is not evidence
+   ! that the saved orbitals have the corresponding Fermi occupations.
+   nel=neutral_electrons(state)-ref%charge
+   uhf=ref%resolved_uhf
+   if (uhf<0.or.uhf>nint(nel).or.ns/=merge(2,1,uhf>0)) goto 900
+   target=[nel+uhf,nel-uhf]/2
+   if (mod(nint(nel)-uhf,2)/=0.or.target(1)>n) goto 900
+   factor=real(3-ns,wp)
+   allocate(expected(n))
+   do s=1,ns
+      if (abs(ref%electrons(s,it)-factor*target(s))>factor*sqrt(epsilon(1.0_wp))+1.e-10_wp) goto 900
+      call fill(env,target(s),temperature*kb,ref%eps(:,s),expected,ts)
+      call env%check(failed)
+      if (failed) return
+      if (maxval(abs(factor*expected-ref%occupations(:,s,it)))>1.e-12_wp) goto 900
+   end do
+   p=sum(ref%density,dim=3)
+   allocate(m(n,n),work(n,n),checkmat(n,n))
+   m=0.0_wp
+   if (ns==2) m=ref%density(:,:,1)-ref%density(:,:,2)
+   call evaluate_fixed(env,state,p,m,energy,parts)
+   call env%check(failed)
+   if (failed) return
+   f=sum(parts(:,:,:6),dim=3)+sum(parts(:,:,8:14),dim=3)
+   if (ns==2) spin=parts(:,:,7)+parts(:,:,15)+parts(:,:,16)
+   do s=1,ns
+      associate(c=>ref%coeff(:,:,s),occ=>ref%occupations(:,s,it),eps=>ref%eps(:,s))
+         if (any(eps(2:)<eps(:n-1)).or.any(occ<0.0_wp).or.any(occ>real(3-ns,wp))) goto 900
+         call mctc_gemm(ref%overlap,c,work)
+         call mctc_gemm(c,work,checkmat,transa='T')
+         do i=1,n
+            checkmat(i,i)=checkmat(i,i)-1.0_wp
+            work(:,i)=work(:,i)*eps(i)
+         end do
+         if (maxval(abs(checkmat))>1.e-8_wp) goto 900
+         call mctc_gemm(ref%mixed(:,:,s),c,checkmat)
+         if (maxval(abs(checkmat-work))>ftol) goto 900
+         do i=1,n
+            work(:,i)=c(:,i)*occ(i)
+         end do
+         call mctc_gemm(work,c,checkmat,transb='T')
+         if (maxval(abs(checkmat-ref%density(:,:,s)))>1.e-9_wp) goto 900
+         work=f
+         if (ns==2) work=f+real(3-2*s,wp)*spin
+         if (maxval(abs(work-ref%mixed(:,:,s)))>ftol) then
+            call env%error('g-xTB response requires a stationary SCF reference; tighten SCF accuracy', &
+               & 'validate_response_reference')
+            return
+         end if
+      end associate
+   end do
+   return
+900 call env%error('Invalid, incomplete or mismatched g-xTB response reference','validate_response_reference')
 end subroutine
 end module xtb_gxtb_scf

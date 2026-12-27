@@ -12,6 +12,33 @@ than `off`, native optimization engines, periodic systems, solvation and
 generic property requests are rejected. Reusing a geometry or band is not
 an electronic restart.
 
+## Internal electronic response (B3b-1/2)
+
+`xtb_gxtb_fixed::fixed_kernel` differentiates the 16 fixed-geometry Fock
+slots with respect to total and spin density; `apply_gxtb_kernel` accepts
+one spin-summed channel or two (alpha, beta). The electrostatic, charge-
+dependent two-body revD4, exchange and bond-order responses are analytic.
+The geometry-only slots have zero density derivative.
+
+`xtb_gxtb_response::solve_gxtb_response` takes a matching `fixed_geometry`,
+a converged full-orbital `scf_result`, temperature in K and a single
+symmetric fixed-density Fock and overlap perturbation. The reference must
+match the geometry, charge, metric and temperature; the reconstructed Fock
+must agree with the mixed Fock within 1e-8 Eh. Request a tight SCF explicitly
+(the regression uses accuracy 1e-7). Neither the electronic state nor the
+accuracy is changed by the solver.
+
+Matrix-free conjugate gradients act on scaled MO-pair matrices, not a dense
+orbital-pair Jacobian. Finite-temperature calculations project out the
+chemical-potential direction separately for each spin. A successful result
+contains spin-resolved density, energy-weighted density and total Fock
+derivatives, iteration count and relative residual. Unstable or unconverged
+solves return an environment error, not a numerical fallback. This is an
+internal Fortran API, **not** a new CLI Hessian source: the nuclear
+perturbations in `test/unit/gxtb_response_probe.f90` are constructed by
+finite differences for testing only. `--gxtb --hess` and `--lvib` still
+use numerical Hessians by default.
+
 ## PES validation and limits
 
 The two numerical Hessian routes use independent central differences of
