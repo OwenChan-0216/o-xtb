@@ -250,6 +250,31 @@ weights, and model equations belong to the consuming kernels. The last Rust
 index becomes the first Fortran index; flat arrays retain source ordering.
 No tables are transposed in memory. Private chunks limit continuation lines.
 
+## Nuclear perturbations and response Hessian (internal Fortran API)
+
+`xtb_gxtb_tangent::fixed_tangent` differentiates S and the 16 Fock slots
+along a Cartesian direction at **fixed AO density** (total and spin). This
+includes the implicit EEQ-BC solution, both contracted bases and the moving
+multipole origins. It does not include the density kernel a second time.
+Derivatives assume a smooth branch away from screening cutoffs.
+
+`xtb_gxtb_response_hessian::run_gxtb_response_hessian(env,ref,step,result)`
+requires a stationary, full-orbital SCF result. For each Cartesian coordinate
+it solves CPKS, then evaluates the gradient and dipole at `R ± step` with
+`P ± step*dP` and positive `W ± step*dW`. There are no displaced SCFs.
+The final central difference has second-order step error: **this is not a
+fully analytic Hessian**. It does not change the CLI numerical Hessian.
+`result%hessian` is raw (Eh/bohr²), unsymmetrized and unprojected, with
+columns x1,y1,z1,...; `dipole_derivatives(3,3*N)` is in e. Check the
+environment and `result%converged` before using either array.
+
+The tangent probe checks all slots against fourth-order differences. The
+response Hessian probe extrapolates two steps against cold SCFs and an
+independent AO dipole sum. For thermal derivatives it explicitly sets
+`scf_options%occupation_tol=1.e-13_wp` electrons per channel before spin
+scaling: finite differences amplify residual particle-number error. Only
+tightening is supported; the program default remains `sqrt(epsilon(1._wp))`.
+
 ## Reproducibility (maintainers only)
 
 From the repository root, after a GNU CMake build in `$build`:

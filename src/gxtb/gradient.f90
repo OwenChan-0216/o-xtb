@@ -16,7 +16,7 @@ module xtb_gxtb_gradient
    use xtb_gxtb_revd4, only : dispersion_terms
    implicit none
    private
-   public :: run_gxtb_gradient
+   public :: run_gxtb_gradient,gradient_functional
 contains
 
 !> One cold SCF at xyz (bohr), followed by dE/dxyz (Eh/bohr).
@@ -28,6 +28,51 @@ subroutine run_gxtb_gradient(env,z,xyz,charge,opts,res,grad)
    type(scf_options), intent(in) :: opts
    type(scf_result), intent(out) :: res
    real(wp), allocatable, intent(out) :: grad(:,:)
+   logical :: failed
+   call run_gxtb_scf(env,z,xyz,charge,opts,res)
+   call env%check(failed)
+   if (failed) return
+   call gradient_shared(env,z,xyz,charge,res%input_density,res%density,res%density,grad, &
+      & coeff=res%coeff,eps=res%eps,occupations=res%occupations,iteration=res%iterations)
+end subroutine
+
+!> Analytic gradient for supplied spin-resolved density and positive energy-weighted density.
+!> Arrays are AO matrices; xyz and dipole are in bohr and e bohr respectively.
+subroutine gradient_functional(env,z,xyz,charge,density,weighted,grad,dipole)
+   type(TEnvironment), intent(inout) :: env
+   integer, intent(in) :: z(:)
+   real(wp), intent(in) :: xyz(:,:),charge,density(:,:,:),weighted(:,:,:)
+   real(wp), allocatable, intent(out) :: grad(:,:)
+   real(wp), optional, intent(out) :: dipole(3)
+   logical :: failed
+   if (size(xyz,1)/=3.or.size(xyz,2)/=size(z)) then
+      call env%error('Invalid g-xTB gradient geometry shape','gradient_functional')
+      return
+   end if
+   if (size(density,1)/=size(density,2).or.size(density,3)<1.or.size(density,3)>2.or. &
+       any(shape(weighted)/=shape(density))) then
+      call env%error('Invalid g-xTB density shape','gradient_functional')
+      return
+   end if
+   if (.not.all(ieee_is_finite(xyz)).or..not.all(ieee_is_finite(density)).or. &
+       .not.all(ieee_is_finite(weighted)).or..not.ieee_is_finite(charge)) then
+      call env%error('Nonfinite g-xTB gradient input','gradient_functional')
+      return
+   end if
+   call gradient_shared(env,z,xyz,charge,density,density,weighted,grad,dipole)
+   call env%check(failed)
+end subroutine
+
+!> Shared derivative path; the original SCF route supplies distinct potential and energy densities.
+subroutine gradient_shared(env,z,xyz,charge,potential_density,energy_density,weighted, &
+      & grad,dipole,coeff,eps,occupations,iteration)
+   type(TEnvironment), intent(inout) :: env
+   integer, intent(in) :: z(:)
+   real(wp), intent(in) :: xyz(:,:),charge,potential_density(:,:,:),energy_density(:,:,:),weighted(:,:,:)
+   real(wp), allocatable, intent(out) :: grad(:,:)
+   real(wp), optional, intent(out) :: dipole(3)
+   real(wp), optional, intent(in) :: coeff(:,:,:),eps(:,:),occupations(:,:,:)
+   integer, optional, intent(in) :: iteration
    type(gxtb_geometry) :: g
    type(gxtb_basis) :: b
    type(gxtb_moments) :: ints
@@ -37,9 +82,6 @@ subroutine run_gxtb_gradient(env,z,xyz,charge,opts,res,grad)
    real(wp) :: e(7),vd4(size(z)),ge(3,size(z)),gd(3,size(z)),gc(3,size(z)),wq(size(z)),wb(size(z))
    integer :: n,i,j,s,a,c
    logical :: failed
-   call run_gxtb_scf(env,z,xyz,charge,opts,res)
-   call env%check(failed)
-   if (failed) return
    call prepare_gxtb_geometry(env,z,xyz,charge,g)
    call env%check(failed)
    if (failed) return
@@ -50,20 +92,26 @@ subroutine run_gxtb_gradient(env,z,xyz,charge,opts,res,grad)
    call env%check(failed)
    if (failed) return
    n=b%nao
-   allocate(m(n,n),ds(n,n),tmp(n,n),vsh(b%nsh))
-   ! Program mode: only potentials multiplying moment derivatives are
-   ! evaluated at the input of the last Fock build, not at its output.
-   p=sum(res%input_density,dim=3)
+   if (size(potential_density,1)/=n.or.size(potential_density,2)/=n.or. &
+       size(energy_density,1)/=n.or.size(energy_density,2)/=n.or. &
+       size(weighted,1)/=n.or.size(weighted,2)/=n.or. &
+       size(potential_density,3)/=size(energy_density,3).or. &
+       size(weighted,3)/=size(energy_density,3)) then
+      call env%error('g-xTB density dimensions do not match basis','gradient_shared')
+      return
+   end if
+   allocate(m(n,n),ds(n,n),vsh(b%nsh))
+   p=sum(potential_density,dim=3)
    m=0.0_wp
-   if (size(res%density,3)==2) m=res%input_density(:,:,1)-res%input_density(:,:,2)
+   if (size(potential_density,3)==2) m=potential_density(:,:,1)-potential_density(:,:,2)
    call electrostatic_terms(env,z,xyz,g%scale,b,ints,p,m,e,f,state=pot)
    call env%check(failed)
    if (failed) return
    call exchange_terms(z,xyz,b,ints%s,pot%q,p,m,e(:2),f,fm,vsh)
    call dispersion_terms(z,xyz,pot%qa,e(:2),vd4)
    pot%vsh=pot%vsh+vsh+vd4(b%shell_atom)
-   p=sum(res%density,dim=3)
-   if (size(res%density,3)==2) m=res%density(:,:,1)-res%density(:,:,2)
+   p=sum(energy_density,dim=3)
+   if (size(energy_density,3)==2) m=energy_density(:,:,1)-energy_density(:,:,2)
    call electrostatic_terms(env,z,xyz,g%scale,b,ints,p,m,e,f,state=now)
    call env%check(failed)
    if (failed) return
@@ -82,13 +130,17 @@ subroutine run_gxtb_gradient(env,z,xyz,charge,opts,res,grad)
          ds(i,j)=ds(i,j)+0.5_wp*((pot%spin(a)+pot%spin(c))*m(i,j)-(pot%vsh(a)+pot%vsh(c))*p(i,j))
       end do
    end do
-   ! Pulay term: subtract C diag(occupation * eigenvalue) C^T per spin.
-   do s=1,size(res%density,3)
-      do j=1,n
-         tmp(:,j)=res%coeff(:,j,s)*res%eps(j,s)*res%occupations(j,s,res%iterations)
+   if (present(coeff).and.present(eps).and.present(occupations).and.present(iteration)) then
+      allocate(tmp(n,n))
+      do s=1,size(energy_density,3)
+         do j=1,n
+            tmp(:,j)=coeff(:,j,s)*eps(j,s)*occupations(j,s,iteration)
+         end do
+         call mctc_gemm(tmp,coeff(:,:,s),ds,transb='T',alpha=-1.0_wp,beta=1.0_wp)
       end do
-      call mctc_gemm(tmp,res%coeff(:,:,s),ds,transb='T',alpha=-1.0_wp,beta=1.0_wp)
-   end do
+   else
+      ds=ds-sum(weighted,dim=3)
+   end if
    call contract_moments(env,b,xyz,p,ds,pot%vd+h%aniso,pot%vq,h)
    call env%check(failed)
    if (failed) return
@@ -99,10 +151,11 @@ subroutine run_gxtb_gradient(env,z,xyz,charge,opts,res,grad)
    if (failed) return
    gc=gc+h%grad+ge+gd
    if (.not.all(ieee_is_finite(gc))) then
-      call env%error('Nonfinite g-xTB gradient','run_gxtb_gradient')
+      call env%error('Nonfinite g-xTB gradient','gradient_shared')
       return
    end if
    grad=gc
+   if (present(dipole)) dipole=sum(spread(now%qa,1,3)*xyz,dim=2)+sum(now%dip,dim=2)
 end subroutine
 
 ! Ordered blocks: dipoles and quadrupoles are relative to the row center.

@@ -19,6 +19,9 @@ module xtb_gxtb_scf
    type :: scf_options
       integer :: uhf=-1, max_iter=250, history=7
       real(wp) :: accuracy=1.0_wp, temperature=0.0_wp, damping=0.2_wp
+      !> Maximum Fermi number error before spin scaling (electrons).
+      !> Allow a tighter oracle without changing the program default.
+      real(wp) :: occupation_tol=sqrt(epsilon(1.0_wp))
    end type
 
    !> Trace valid through iterations. Occupations include both spins for
@@ -29,7 +32,7 @@ module xtb_gxtb_scf
       integer :: resolved_uhf=-1
       integer, allocatable :: atoms(:)
       real(wp), allocatable :: coordinates(:,:)
-      real(wp) :: charge=0.0_wp,temperature=0.0_wp
+      real(wp) :: charge=0.0_wp,temperature=0.0_wp,occupation_tol=sqrt(epsilon(1.0_wp))
       logical :: converged=.false.
       integer :: iterations=0, fallbacks=0
       real(wp) :: energy=0.0_wp, core=0.0_wp, terms(14)=0.0_wp, entropy_term=0.0_wp
@@ -133,9 +136,9 @@ end subroutine
 
 ! The reference has fractional zero-K electron counts. At finite temperature
 ! its Newton target is instead the occupied-level index, ties rounded down.
-subroutine fill(env,nel,kt,eps,occ,ts)
+subroutine fill(env,nel,kt,eps,occ,ts,occupation_tol)
    type(TEnvironment), intent(inout) :: env
-   real(wp), intent(in) :: nel,kt,eps(:)
+   real(wp), intent(in) :: nel,kt,eps(:),occupation_tol
    real(wp), intent(out) :: occ(:),ts
    integer :: h,n,i,it
    real(wp) :: rem,mu,x,total,der,diff
@@ -167,11 +170,11 @@ subroutine fill(env,nel,kt,eps,occ,ts)
          total=total+occ(i)
       end do
       diff=h-total
-      if (abs(diff)<=sqrt(epsilon(diff))) exit
+      if (abs(diff)<=occupation_tol) exit
       if (der<=sqrt(tiny(der))) exit
       mu=mu+diff/der
    end do
-   if (abs(diff)>sqrt(epsilon(diff))) then
+   if (abs(diff)>occupation_tol) then
       call env%error('g-xTB thermal occupation failed','run_gxtb_scf')
       return
    end if
@@ -181,9 +184,9 @@ subroutine fill(env,nel,kt,eps,occ,ts)
    end do
 end subroutine
 
-subroutine diagonalize(env,s,f,nel,kt,factor,eps,c,occ,density,ts)
+subroutine diagonalize(env,s,f,nel,kt,factor,eps,c,occ,density,ts,occupation_tol)
    type(TEnvironment), intent(inout) :: env
-   real(wp), intent(in) :: s(:,:),f(:,:),nel,kt,factor
+   real(wp), intent(in) :: s(:,:),f(:,:),nel,kt,factor,occupation_tol
    real(wp), intent(out) :: eps(:),c(:,:),occ(:),density(:,:),ts
    real(wp), allocatable :: tmp(:,:),work(:)
    integer :: n,info,i
@@ -197,7 +200,7 @@ subroutine diagonalize(env,s,f,nel,kt,factor,eps,c,occ,density,ts)
       call env%error('g-xTB generalized eigensolve failed; check overlap','run_gxtb_scf')
       return
    end if
-   call fill(env,nel,kt,eps,occ,ts)
+   call fill(env,nel,kt,eps,occ,ts,occupation_tol)
    call env%check(failed)
    if (failed) return
    occ=occ*factor
@@ -223,13 +226,14 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res)
    real(wp) :: neutral,nel,target(2),kt,ts,prev,de,factor
    integer :: n,ns,s,it,limit,uhf
    logical :: failed,emet,rmet
-   if (.not.all(ieee_is_finite([opts%accuracy,opts%temperature,opts%damping,charge]))) then
+   if (.not.all(ieee_is_finite([opts%accuracy,opts%temperature,opts%damping,charge,opts%occupation_tol]))) then
       call env%error('Nonfinite SCF settings','run_gxtb_scf')
       return
    end if
    limit=opts%max_iter
    if (limit<1.or.opts%history<1.or.opts%accuracy<=0.0_wp.or.opts%temperature<0.0_wp.or.opts%uhf< -1 &
-      & .or.opts%damping<=0.0_wp.or.opts%damping>1.0_wp) then
+      & .or.opts%damping<=0.0_wp.or.opts%damping>1.0_wp.or.opts%occupation_tol<=0.0_wp &
+      & .or.opts%occupation_tol>sqrt(epsilon(1.0_wp))) then
       call env%error('Invalid g-xTB SCF options','run_gxtb_scf')
       return
    end if
@@ -266,7 +270,7 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res)
       res%entropy_term=0.0_wp
       do s=1,ns
          call diagonalize(env,res%overlap,res%mixed(:,:,s),target(s),kt,factor,res%eps(:,s),res%coeff(:,:,s), &
-            & res%occupations(:,s,it),res%density(:,:,s),ts)
+            & res%occupations(:,s,it),res%density(:,:,s),ts,opts%occupation_tol)
          call env%check(failed)
          if (failed) return
          res%entropy_term=res%entropy_term+ts
@@ -291,6 +295,7 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res)
       if (res%converged) then
          res%atoms=z; res%coordinates=xyz; res%resolved_uhf=uhf
          res%charge=charge; res%temperature=opts%temperature
+         res%occupation_tol=opts%occupation_tol
          return
       end if
       hist%enabled=hist%enabled.or.it>=3.or.abs(de)<1.e-12_wp
@@ -330,12 +335,13 @@ subroutine validate_response_reference(env,state,ref,temperature)
    if (any(shape(ref%coeff)/=[n,n,ns]).or.any(shape(ref%density)/=[n,n,ns]) &
       & .or.any(shape(ref%mixed)/=[n,n,ns]).or.any(shape(ref%eps)/=[n,ns]) &
       & .or.size(ref%occupations,1)/=n.or.size(ref%occupations,2)/=ns) goto 900
-   if (.not.all(ieee_is_finite([temperature,ref%temperature,ref%charge])).or. &
+   if (.not.all(ieee_is_finite([temperature,ref%temperature,ref%charge,ref%occupation_tol])).or. &
       & .not.all(ieee_is_finite(ref%coordinates)).or..not.all(ieee_is_finite(ref%overlap)).or. &
       & .not.all(ieee_is_finite(ref%density)).or..not.all(ieee_is_finite(ref%coeff)).or. &
       & .not.all(ieee_is_finite(ref%mixed)).or..not.all(ieee_is_finite(ref%eps)).or. &
       & .not.all(ieee_is_finite(ref%occupations(:,:,it)))) goto 900
    if (temperature<0.0_wp.or.temperature/=ref%temperature) goto 900
+   if (ref%occupation_tol<=0.0_wp.or.ref%occupation_tol>sqrt(epsilon(1.0_wp))) goto 900
    if (.not.matches_fixed_geometry(state,ref%atoms,ref%coordinates,ref%charge,ref%overlap)) goto 900
    ! Reuse the SCF occupation convention, including the neutral-table
    ! fractional populations. A temperature label alone is not evidence
@@ -349,7 +355,7 @@ subroutine validate_response_reference(env,state,ref,temperature)
    allocate(expected(n))
    do s=1,ns
       if (abs(ref%electrons(s,it)-factor*target(s))>factor*sqrt(epsilon(1.0_wp))+1.e-10_wp) goto 900
-      call fill(env,target(s),temperature*kb,ref%eps(:,s),expected,ts)
+      call fill(env,target(s),temperature*kb,ref%eps(:,s),expected,ts,ref%occupation_tol)
       call env%check(failed)
       if (failed) return
       if (maxval(abs(factor*expected-ref%occupations(:,s,it)))>1.e-12_wp) goto 900
