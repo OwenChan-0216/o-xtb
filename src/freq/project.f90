@@ -1,6 +1,7 @@
 ! This file is part of xtb.
 !
 ! Copyright (C) 2019-2021 Sebastian Ehlert
+! Modified by the o-xtb landscape task suite, 2026.
 !
 ! xtb is free software: you can redistribute it and/or modify it under
 ! the terms of the GNU Lesser General Public License as published by
@@ -275,7 +276,7 @@ subroutine getNullSpace(nullvec, fixed, mol, removeTrans, removeRot, &
          inertia(:, 3) = inertia(:, 3) - mol%atmass(iat) * vec(3) * vec
       end do
 
-      call eigvec3x3(inertia, moments, axes)
+      call principal_axes()
 
       ! axis to project with respect to
       linearAxis = 0
@@ -310,7 +311,7 @@ subroutine getNullSpace(nullvec, fixed, mol, removeTrans, removeRot, &
                inertia(:, 3) = inertia(:, 3) - vec(3) * vec
             end do
 
-            call eigvec3x3(inertia, moments, axes)
+            call principal_axes()
 
             ! Only collinear fixed atoms leave a rotation, about their common
             ! axis. For a linear molecule this is the molecular axis, rotation
@@ -357,6 +358,20 @@ subroutine getNullSpace(nullvec, fixed, mol, removeTrans, removeRot, &
    if (present(nModes)) then
       nModes = 3*nfixed + count(sum(nullvec**2, dim=1) > 0.5_wp)
    end if
+
+contains
+
+   !> For a spherical top any orthonormal axes span the rotations. Avoid the
+   !> zero spectral spread in the general cubic eigensolver, also for subsets.
+   subroutine principal_axes()
+      if (maxval(abs(inertia - unity*inertia(1,1))) <= &
+         & 8.0_wp*epsilon(1.0_wp)*maxval(abs(inertia))) then
+         moments = [inertia(1,1), inertia(2,2), inertia(3,3)]
+         axes = unity
+      else
+         call eigvec3x3(inertia, moments, axes)
+      end if
+   end subroutine principal_axes
 
 end subroutine getNullSpace
 
