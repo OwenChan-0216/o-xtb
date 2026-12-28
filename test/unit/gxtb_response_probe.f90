@@ -118,6 +118,7 @@ contains
       end do
       call solve_gxtb_response(env,state,ref,t,v,sy*0._wp,other,tol=1.e-11_wp)
       call env%checkpoint('uniform shift failed')
+      call require(other%iterations==0,'exact energy gauge generated a spurious Krylov RHS')
       do s=1,ns
          call require(maxval(abs(other%dp(:,:,s)))<1.e-9_wp,'spurious shift in density')
          call require(maxval(abs(other%dw(:,:,s)-s*ref%density(:,:,s)))<1.e-8_wp,'wrong energy zero')

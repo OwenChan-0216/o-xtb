@@ -119,7 +119,12 @@ subroutine solve_gxtb_response(env,state,ref,temperature,fy,sy,result,tol,max_it
    call env%check(failed); if(failed) return
    dft=fy+kdp
    do s=1,ns
-      call transform_to_mo(ref%coeff(:,:,s),dft(:,:,s),mo,work)
+      ! A spin-wise energy zero lambda*S cannot change occupations at
+      ! fixed particle number. Remove this gauge before C^T F C, where
+      ! roundoff in C^T S C would turn a null RHS into a noisy CG solve.
+      ! Keep the original perturbation for dF and dW below.
+      alpha=dft(1,1,s)/ref%overlap(1,1)
+      call transform_to_mo(ref%coeff(:,:,s),dft(:,:,s)-alpha*ref%overlap,mo,work)
       rhs(:,:,s)=h(:,:,s)*mo
       if(kt>0.0_wp) call project_diagonal(rhs(:,:,s),h(:,:,s))
    end do
