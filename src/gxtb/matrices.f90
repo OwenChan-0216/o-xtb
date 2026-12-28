@@ -85,11 +85,13 @@ end subroutine build_gxtb_moments
 !> Directional derivative of the full AO moment matrices for coordinate direction
 !> dx and per-atom effective SCF-basis charge variation dqeff. Shell-pair
 !> derivatives follow the ordered-pair convention of axtb 296b286 tangent.rs.
-subroutine moments_tangent(env,basis,xyz,dx,dqeff,dints)
+subroutine moments_tangent(env,basis,xyz,dx,dqeff,dints,screen_xyz)
    type(TEnvironment), intent(inout) :: env
    type(gxtb_basis), intent(in) :: basis
    real(wp), intent(in) :: xyz(:,:),dx(:,:),dqeff(:)
    type(gxtb_moments), intent(out) :: dints
+   real(wp), optional, intent(in) :: screen_xyz(3,basis%nat)
+   real(wp) :: screen_r2
    integer :: i,j,a,b,ia,ib,ni,nj,k,n,stat
    real(wp) :: vec(3),block(10,7,7),dr(10,7,7,3),dqi(10,7,7),dqj(10,7,7)
    logical :: failed
@@ -112,14 +114,16 @@ subroutine moments_tangent(env,basis,xyz,dx,dqeff,dints)
    do b=1,basis%nat
       do a=1,basis%nat
          vec=xyz(:,a)-xyz(:,b)
-         if (dot_product(vec,vec)>basis%cutoff**2) cycle
+         screen_r2=dot_product(vec,vec)
+         if (present(screen_xyz)) screen_r2=sum((screen_xyz(:,a)-screen_xyz(:,b))**2)
+         if (screen_r2>basis%cutoff**2) cycle
          do j=basis%first_shell(b),basis%first_shell(b+1)-1
             ib=basis%first_ao(j)
             nj=basis%first_ao(j+1)-ib
             do i=basis%first_shell(a),basis%first_shell(a+1)-1
                ia=basis%first_ao(i)
                ni=basis%first_ao(i+1)-ia
-               call gxtb_shell_pair(env,basis%scf(i),basis%scf(j),vec,block,dr,dqi,dqj)
+               call gxtb_shell_pair(env,basis%scf(i),basis%scf(j),vec,block,dr,dqi,dqj,screen_r2)
                call env%check(failed)
                if (failed) return
                dints%s(ia:ia+ni-1,ib:ib+nj-1)= &
@@ -192,7 +196,7 @@ subroutine moments_mixed(env,z,xyz,q,bcn,dx,dy,qx,qy,qxy,bx,by,bxy,out)
          if (failed) return
       end if
       dqeff=basis%q_scf%dq*(qx+t*qxy)+basis%q_scf%dcn*(bx+t*bxy)
-      call moments_tangent(env,basis,xyz+t*dy,dx,dqeff,tangent)
+      call moments_tangent(env,basis,xyz+t*dy,dx,dqeff,tangent,screen_xyz=xyz)
       call env%check(failed)
       if (failed) return
       select case(j)

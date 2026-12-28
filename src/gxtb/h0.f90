@@ -295,7 +295,7 @@ end subroutine
 !> SCF-basis moment direction, including its moving-origin contribution. The
 !> local-block and low-rank ACP derivative organization follows axtb
 !> 296b286, crates/gxtb/src/tangent.rs (Froitzheim et al., 2025).
-subroutine one_electron_tangent(env,z,xyz,cn,b,ints,dx,dcn,dqs,dqh,dints,dh,include_dipole)
+subroutine one_electron_tangent(env,z,xyz,cn,b,ints,dx,dcn,dqs,dqh,dints,dh,include_dipole,screen_xyz)
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),cn(:),dx(:,:),dcn(:),dqs(:),dqh(:)
@@ -303,6 +303,8 @@ subroutine one_electron_tangent(env,z,xyz,cn,b,ints,dx,dcn,dqs,dqh,dints,dh,incl
    type(gxtb_moments), intent(in) :: ints,dints
    real(wp), intent(out) :: dh(:,:,:)
    logical, optional, intent(in) :: include_dipole
+   real(wp), optional, intent(in) :: screen_xyz(3,b%nat)
+   real(wp) :: screen_r2
    type(gxtb_cgto) :: proj
    real(wp) :: block(10,7,7),dr(10,7,7,3),di(10,7,7),dj(10,7,7)
    real(wp) :: aniso(3,b%nat),daniso(3,b%nat),v(3),dv(3),r,drad,fac,dfac
@@ -348,7 +350,9 @@ subroutine one_electron_tangent(env,z,xyz,cn,b,ints,dx,dcn,dqs,dqh,dints,dh,incl
             daniso(:,a)=daniso(:,a)+fac*dv+dfac*v
             daniso(:,c)=daniso(:,c)-fac*dv-dfac*v
          end if
-         if (r>b%cutoff) cycle
+         screen_r2=dot_product(v,v)
+         if (present(screen_xyz)) screen_r2=sum((screen_xyz(:,c)-screen_xyz(:,a))**2)
+         if (sqrt(screen_r2)>b%cutoff) cycle
          k=0.0_wp
          do t=1,3
             if (h0_diat_scale(t,z(a))==0.0_wp.or.h0_diat_scale(t,z(c))==0.0_wp) cycle
@@ -363,7 +367,7 @@ subroutine one_electron_tangent(env,z,xyz,cn,b,ints,dx,dcn,dqs,dqh,dints,dh,incl
                pb=1+(2+0.0804696812_wp*r)*r/(radius(z(a))+radius(z(c)))*h0_shpoly2(z(c))*pg_h0_shpoly2(m+1)
                dpb=(2+2*0.0804696812_wp*r)/(radius(z(a))+radius(z(c)))*h0_shpoly2(z(c))*pg_h0_shpoly2(m+1)*drad
                ks=0.5_wp*(pg_h0_kshell(l+1)+pg_h0_kshell(m+1)); if(l+m==5)ks=1.5_wp*ks
-               call gxtb_shell_pair(env,b%h0(i),b%h0(j),-v,block,dr,di,dj)
+               call gxtb_shell_pair(env,b%h0(i),b%h0(j),-v,block,dr,di,dj,screen_r2)
                call env%check(failed); if(failed)return
                raw(:ni,:nj)=block(1,:ni,:nj)
                draw(:ni,:nj)=di(1,:ni,:nj)*dqh(a)+dj(1,:ni,:nj)*dqh(c)
@@ -408,8 +412,10 @@ subroutine one_electron_tangent(env,z,xyz,cn,b,ints,dx,dcn,dqs,dqh,dints,dh,incl
          np=2*l+1; sp=0.0_wp; dsp=0.0_wp
          do i=1,b%nsh
             c=b%shell_atom(i); v=xyz(:,c)-xyz(:,a); dv=dx(:,c)-dx(:,a)
-            if(norm2(v)>b%cutoff)cycle
-            call gxtb_shell_pair(env,b%scf(i),proj,v,block,dr,di,dj)
+            screen_r2=dot_product(v,v)
+            if (present(screen_xyz)) screen_r2=sum((screen_xyz(:,c)-screen_xyz(:,a))**2)
+            if(sqrt(screen_r2)>b%cutoff)cycle
+            call gxtb_shell_pair(env,b%scf(i),proj,v,block,dr,di,dj,screen_r2)
             call env%check(failed); if(failed)return
             u=b%first_ao(i); ni=2*b%scf(i)%l+1
             dsp(u:u+ni-1,:np)=di(1,:ni,:np)*dqs(c)
@@ -509,7 +515,7 @@ subroutine h0_mixed(env,z,xyz,q,bcn,cn,p,dx,dy,qx,qy,qxy,bx,by,bxy,cx,cy,cxy,e)
       dxc=cx+offset(i)*step*cxy
       call one_electron_tangent(env,z,xyz+offset(i)*step*dy,cn+offset(i)*step*cy,b, &
          & no_moments,dx,dxc,b%q_scf%dq*dxq+b%q_scf%dcn*dxb, &
-         & b%q_h0%dq*dxq+b%q_h0%dcn*dxb,no_moments,dh,include_dipole=.false.)
+         & b%q_h0%dq*dxq+b%q_h0%dcn*dxb,no_moments,dh,include_dipole=.false.,screen_xyz=xyz)
       call env%check(failed)
       if (failed) return
       x(i,1)=sum(p*dh(:,:,1))

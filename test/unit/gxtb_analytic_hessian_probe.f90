@@ -24,6 +24,11 @@ program gxtb_analytic_hessian_probe
    call probe([8,1,1],water,0,15000._wp)
    call probe([8,8],oxygen,2,15000._wp)
    call probe([1,6,7],hcn,0,0._wp)
+   ! A local AO stencil crosses a primitive screening boundary in methanol.
+   ! Without a fixed screening branch the raw asymmetry reaches 6.4e-9.
+   call probe([6,8,1,1,1,1],reshape([-.714_wp,0._wp,0._wp,.714_wp,0._wp,0._wp, &
+      & -1.08_wp,1.03_wp,0._wp,-1.08_wp,-.515_wp,.89_wp,-1.08_wp,-.515_wp,-.89_wp, &
+      & 1.02_wp,.91_wp,0._wp],[3,6])*aatoau,0,0._wp)
 contains
    subroutine require(ok,msg)
       logical, intent(in) :: ok

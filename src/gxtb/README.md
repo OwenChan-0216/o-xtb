@@ -305,8 +305,14 @@ fourth-order centered stencil at offsets −2, −1, 1, 2 times
   with Mulliken variables fixed.
 - `dispersion_mixed`: dispersion gradient along x at fixed atomic charges.
 
-These stencils require smooth neighborhoods away from screening boundaries.
-They do not difference the complete molecular gradient. The directional API
+The two AO stencils keep the atom-pair and primitive screening decisions
+of the central geometry. Exponents are fixed, so rescaling the primitive
+threshold by the ratio of displaced to central squared distance keeps the
+same contraction branch without changing the displaced integrals. This is
+a derivative of the selected branch, not a derivative of a discontinuity.
+The other local stencils still require smooth neighborhoods. Cold-SCF
+finite differences can cross screening boundaries; check more than one step.
+These stencils do not difference the complete molecular gradient. The directional API
 prioritizes verification over speed; do not infer full-Hessian scaling from it.
 `gxtb-explicit` tests individual terms against extrapolated energy differences,
 the sum against gradient differences, and the electronic cross term against

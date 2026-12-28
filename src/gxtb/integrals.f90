@@ -83,12 +83,15 @@ end subroutine project
 !> dr(:,:,:,k) is d/dRi(k) including the moving origin at fixed charges;
 !> d/dRj is its negative. dqi and dqj are independent q_eff partials (per e).
 !> Unused rows/columns are zero. Only primitive screening applies here.
-subroutine gxtb_shell_pair(env,ci,cj,vec,block,dr,dqi,dqj)
+subroutine gxtb_shell_pair(env,ci,cj,vec,block,dr,dqi,dqj,screen_r2)
    type(TEnvironment), intent(inout) :: env
    type(gxtb_cgto), intent(in) :: ci,cj
    real(wp), intent(in) :: vec(3)
    real(wp), intent(out) :: block(10,7,7)
    real(wp), optional, intent(out) :: dr(10,7,7,3),dqi(10,7,7),dqj(10,7,7)
+   !> Undisplaced squared separation (bohr**2) for local curvature stencils.
+   real(wp), optional, intent(in) :: screen_r2
+   real(wp) :: cut,r2
    integer :: ni,nj,mi,mj,axis, np(2*maxcart), pc(2*maxcart)
    real(wp) :: ti(maxsph,maxcart),tj(maxsph,maxcart),alpha(2*nprim),coeff(2*nprim)
    real(wp) :: cart(10,maxcart,maxcart),g(3,19,maxcart,maxcart),a,b
@@ -108,7 +111,15 @@ subroutine gxtb_shell_pair(env,ci,cj,vec,block,dr,dqi,dqj)
    end if
    a = minval(ci%alpha(:ci%nprim))
    b = minval(cj%alpha(:cj%nprim))
-   if (a*b*dot_product(vec,vec)>gxtb_intcut*(a+b)) return
+   r2=dot_product(vec,vec)
+   cut=gxtb_intcut
+   ! Primitive exponents are fixed. Scaling only the screening threshold
+   ! tests alpha*beta*r0**2 against cut*(alpha+beta) at every offset,
+   ! while the integrals themselves still use the displaced vector.
+   if (present(screen_r2)) then
+      if (screen_r2>0._wp.and.r2/=screen_r2) cut=gxtb_intcut*r2/screen_r2
+   end if
+   if (a*b*r2>cut*(a+b)) return
    ni = (ci%l+1)*(ci%l+2)/2
    nj = (cj%l+1)*(cj%l+2)/2
    mi = 2*ci%l+1
@@ -125,7 +136,7 @@ subroutine gxtb_shell_pair(env,ci,cj,vec,block,dr,dqi,dqj)
    call moments(block)
    if (present(dr)) then
       ! shiftintg in xtb_intgrad writes all 19 slots, even for s-s.
-      call get_grad_multiint(0,ni,ni,nj,ci%l,cj%l,vec,origin,gxtb_intcut,np,pc,alpha,coeff,cart,g)
+      call get_grad_multiint(0,ni,ni,nj,ci%l,cj%l,vec,origin,cut,np,pc,alpha,coeff,cart,g)
       do axis=1,3
          cart(1,:nj,:ni) = g(axis,1,:nj,:ni)
          cart(2:10,:nj,:ni) = g(axis,11:19,:nj,:ni)
@@ -145,7 +156,7 @@ contains
    subroutine moments(out)
       real(wp), intent(out) :: out(10,7,7)
       real(wp) :: s(maxcart,maxcart), d(3,maxcart,maxcart), q(6,maxcart,maxcart)
-      call get_multiints(0,ni,ni,nj,ci%l,cj%l,vec,origin,vec,gxtb_intcut,np,pc,alpha,coeff,s,d,q)
+      call get_multiints(0,ni,ni,nj,ci%l,cj%l,vec,origin,vec,cut,np,pc,alpha,coeff,s,d,q)
       cart(1,:nj,:ni) = s(:nj,:ni)
       cart(2:4,:nj,:ni) = d(:,:nj,:ni)
       cart(5:,:nj,:ni) = q(:,:nj,:ni)
