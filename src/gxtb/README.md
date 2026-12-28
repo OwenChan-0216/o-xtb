@@ -307,6 +307,32 @@ prioritizes verification over speed; do not infer full-Hessian scaling from it.
 the sum against gradient differences, and the electronic cross term against
 an independent density perturbation.
 
+## Analytic Hessian assembly (B3b-6, internal Fortran API)
+
+`xtb_gxtb_analytic_hessian::run_gxtb_analytic_hessian(env,ref,result,tol,max_iter)`
+takes a converged, stationary full-orbital `scf_result`. The last two controls
+are optional (relative CPKS tolerance `1e-11`, iteration limit `500`). It
+neither runs displaced SCFs nor differences the molecular gradient. The
+analytic method name follows axtb: the four local stencils listed above
+remain, so this is not a purely closed-form second derivative.
+
+On success, `analytic_hessian_result%hessian` is the **unsymmetrized** sum of
+`explicit_part` and `response_part` in Eh/bohr². `asymmetry` is the largest
+absolute difference between transposed entries. The output also carries the
+CPKS `iterations` and `residual` for each Cartesian column, and
+`dipole_derivatives(3,3*N)` in e. The latter differentiates the Mulliken
+charges, positions and local dipoles including the density response. There
+is no mass weighting, projection, intensity calculation or CLI dispatch.
+Errors leave `converged` false and the result arrays unallocated.
+
+The implementation solves one column per Cartesian coordinate and retains
+three electronic responses at a time. It evaluates every ordered pair of
+coordinates, rebuilding local intermediates; bounded AO storage does not
+imply a speedup over numerical Hessians. The `gxtb-analytic_hessian` probe
+checks every column against extrapolated, independently reconverged cold
+SCFs, including thermal and open-shell cases, and tests translation,
+asymmetry, failed solves and stale references.
+
 ## Reproducibility (maintainers only)
 
 From the repository root, after a GNU CMake build in `$build`:
