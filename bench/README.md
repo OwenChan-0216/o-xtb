@@ -1,9 +1,8 @@
 # `bench/` — wall-clock benchmark of the PES tasks
 
-`test/` certifies *numbers*; nothing in this tree measures *time*.  Every
-performance statement in `docs/` was taken with a hand-written command line on
-one machine, which is why none of them can be reproduced from the repository
-alone.  `bench/tools/bench_landscape.py` is that command line.
+`test/` checks numerical results. `bench/tools/bench_landscape.py` measures
+PES task latency. For g-xTB 2.0.1 see the [0.7.6 Hessian comparison](gxtb-hessian-0.7.6.md)
+and `bench/tools/bench_gxtb_hessian.py` for a separate accuracy and timing sweep.
 
 It times one fixed set of tasks on fixtures that are **in the repository**
 (nothing is generated, nothing is downloaded) and prints a table of wall-clock
