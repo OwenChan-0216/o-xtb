@@ -6691,7 +6691,7 @@ HELP_CATEGORY_KEYS = (
 #: of the full text).  `--method` is the longest option block of the page.
 HELP_TOPIC_SAMPLES = (
     ("--method", "--method NAME", "canonical name of --lopt-engine"),
-    ("--hess", "--hess", "numerical hessian calculation on input geometry"),
+    ("--hess", "--hess", "--hess-source selects numerical"),
     ("--lopt", "--lopt", "minimize the geometry with the landscape task suite"),
     ("--lopt-engine", "--lopt-engine NAME",
      "minimisation algorithm of the landscape suite"),
@@ -6766,8 +6766,8 @@ def check_help_topic(exe, inp, rundir, main_src):
 
     with open(main_src) as handle:
         implemented = implemented_flags(handle.read())
-    if len(implemented) != 260:
-        fail("the parser implements %d spellings, expected 260"
+    if len(implemented) != 261:
+        fail("the parser implements %d spellings, expected 261"
              % len(implemented))
     # `--siman` and `--gmd` are parsed but are not registered run types; they
     # are deliberately absent from the help table (see the allowlist in

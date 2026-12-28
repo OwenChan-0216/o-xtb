@@ -36,7 +36,7 @@ suite task uses the `TCalculator` interface. GFN2-xTB remains the default.
 
 **New in 0.6.0: native g-xTB 2.0.1.** Use `--gxtb` instead of `--gfn` for
 isolated molecules (H–Lr). The Fortran implementation provides analytic
-gradients and numerical Hessians without a Rust runtime or a separate g-xTB
+gradients and Hessians without a Rust runtime or a separate g-xTB
 installation. See the [implementation and validation notes](src/gxtb/README.md).
 
 Product version `0.7.4`, engine xTB `6.8.0`.
@@ -223,11 +223,16 @@ For native g-xTB 2.0.1 molecular calculations (run each in its own directory):
 oxtb water.xyz --gxtb --sp
 oxtb water.xyz --gxtb --grad --ljson
 oxtb water.xyz --gxtb --ohess tight --ljson
+oxtb water.xyz --gxtb --hess --hess-source analytic
+oxtb water.xyz --gxtb --lvib --lvib-hessian response
 ```
 
 This method uses a cold SCF at 0 K by default. It supports the molecular
-landscape tasks, including scans, saddle searches and IRC. Hessians use
-gradient differences; IR and Raman intensities are not computed. No
+landscape tasks, including scans, saddle searches and IRC. Numerical gradient
+differences remain the default. The optional `analytic` and `response` sources
+use one stationary SCF reference per Hessian. `analytic` retains local
+difference stencils. Only native `--hess` with these sources computes IR
+intensities; Suite intensities and Raman remain unavailable. No
 solvation, periodic systems or electronic restarts. Use `--ljson`, not `--json`.
 Check that nearby geometries follow the same electronic state before interpreting
 frequencies or paths. See `oxtb --help --gxtb`.

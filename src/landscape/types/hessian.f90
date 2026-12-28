@@ -41,9 +41,8 @@
 !>    with the default force constants of `set%mhset`
 !>    (`src/setparam.f90:267-278`) and does not evaluate the calculator at all
 !>    (`n_eval = 0`).
-!>  * `analytical` - not implemented; an analytic GFN2 Hessian only has to add
-!>    another extension of `landscape_hessian_provider` and a `hessian_source`
-!>    name.
+!>  * `analytic` / `response` -- g-xTB analytic and response curvature from
+!>    one cold SCF reference; the response source uses `step` for its stencil.
 !>
 !> The numerical provider can evaluate its 6N displaced points in `jobs`
 !> concurrent worker processes (`--l*-hess-jobs`, default 1 = the serial loop).
@@ -70,7 +69,8 @@
 !> and Hessian matrix elements in hartree/bohr^2.  The returned Hessian is
 !> dense and exactly symmetric.
 module xtb_landscape_hessian
-   use xtb_hessian_request, only : hessian_source_id, hess_numerical, hess_model, hess_file
+   use xtb_hessian_request, only : hessian_source_id, hess_numerical, hess_model, hess_file, &
+      & hess_analytic, hess_response
    use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
 !$ use omp_lib, only : omp_set_num_threads, omp_get_max_threads
    use xtb_mctc_accuracy, only : wp
@@ -78,7 +78,7 @@ module xtb_landscape_hessian
    use xtb_type_molecule, only : TMolecule
    use xtb_type_restart, only : TRestart
    use xtb_type_calculator, only : TCalculator
-   use xtb_gxtb_calculator, only : accepts_host_restart
+   use xtb_gxtb_calculator, only : TGxTBCalculator, accepts_host_restart, gxtb_curvature
    use xtb_type_data, only : scc_results
    use xtb_type_setvar, only : modhess_setvar
    use xtb_modelhessian_type, only : TModelHessian
@@ -102,6 +102,7 @@ module xtb_landscape_hessian
    public :: landscape_numerical_hessian_provider
    public :: landscape_model_hessian_provider
    public :: landscape_hessian_file
+   public :: landscape_gxtb_hessian_provider
    public :: landscape_hessian_source_known
    public :: new_landscape_hessian_provider
    public :: landscape_read_hessian_file, landscape_write_hessian_file
@@ -218,6 +219,19 @@ module xtb_landscape_hessian
       !> Lindh-D2 model Hessian
       procedure :: compute => model_hessian_compute
    end type landscape_model_hessian_provider
+
+   !> Analytic or response curvature from a g-xTB single reference.
+   !>
+   !> Both sources perform one stationary-reference SCF and return raw
+   !> Cartesian curvature. `response` uses `step` for its internal stencil;
+   !> `analytic` does not displace the reference geometry.
+   type, extends(landscape_hessian_provider) :: landscape_gxtb_hessian_provider
+      !> Accuracy used for the single g-xTB reference calculation.
+      real(wp) :: sccacc = 0.3_wp
+   contains
+      !> g-xTB analytic or response curvature
+      procedure :: compute => gxtb_hessian_compute
+   end type landscape_gxtb_hessian_provider
 
    !> Hessian read from a file (`hessian_source = 'file'`).
    !>
@@ -356,6 +370,23 @@ subroutine new_landscape_hessian_provider(env, source, provider, sccacc, filenam
       allocate(landscape_model_hessian_provider :: provider)
       provider%name = 'model'
       provider%exact = .false.
+   case (hess_analytic, hess_response)
+      if (n_jobs > 1) then
+         call env%error("g-xTB Hessian sources do not support concurrent Hessian workers", source_name)
+         return
+      end if
+      allocate(landscape_gxtb_hessian_provider :: provider)
+      select type (hp => provider)
+      type is (landscape_gxtb_hessian_provider)
+         hp%sccacc = scc_accuracy
+      end select
+      if (source_id == hess_analytic) then
+         provider%name = 'analytic'
+         provider%exact = .true.
+      else
+         provider%name = 'response'
+         provider%exact = .false.
+      end if
    case (hess_file)
       if (.not. present(filename)) then
          call env%error("the Hessian source 'file' requires a file name", source_name)
@@ -751,6 +782,40 @@ contains
    end subroutine numerical_hessian_cleanup
 
 end subroutine numerical_hessian_compute
+
+!> g-xTB analytic/response Hessian from one cold reference SCF.
+subroutine gxtb_hessian_compute(self, env, mol, chk, calc, hess, step, odlr, final_err)
+   character(len=*), parameter :: source = 'landscape_gxtb_hessian_compute'
+   class(landscape_gxtb_hessian_provider), intent(inout) :: self
+   type(TEnvironment), intent(inout) :: env
+   type(TMolecule), intent(inout) :: mol
+   type(TRestart), intent(inout) :: chk
+   class(TCalculator), intent(inout) :: calc
+   real(wp), intent(inout) :: hess(:, :)
+   real(wp), intent(in) :: step
+   logical, intent(in) :: odlr
+   real(wp), intent(out) :: final_err
+   logical :: failed
+
+   final_err = 0.0_wp
+   self%n_eval = 0
+   if (odlr) then
+      call env%error("g-xTB Hessian sources do not support the ODLR approximation", source)
+      return
+   end if
+   select type (calc)
+   class is (TGxTBCalculator)
+      continue
+   class default
+      call env%error("g-xTB Hessian sources require --gxtb", source)
+      return
+   end select
+   ! Both modes build one cold SCF reference. Count that work even if
+   ! curvature evaluation later reports a convergence or validation error.
+   self%n_eval = 1
+   call gxtb_curvature(env, calc, mol, self%name, step, self%sccacc, hess)
+   call env%check(failed)
+end subroutine gxtb_hessian_compute
 
 !> Lindh-D2 model Hessian (initial guess for RFO/BFGS).
 !>

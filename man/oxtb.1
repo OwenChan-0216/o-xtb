@@ -105,8 +105,9 @@ Fixed atoms have zero reported gradient. Use \fB\-\-ljson\fP for task results.
 The \fB\-\-grad\fP run also writes \f(CRgradient\fP, \f(CRenergy\fP and the \f(CR.engrad\fP file.
 Hessians default to central differences of gradients. To check stability,
 vary \fB\-\-lvib\-hess\-step\fP (bohr) and \fB\-\-lvib\-sccacc\fP. Different SCF roots
-at nearby geometries invalidate a difference. Zero IR and Raman entries are
-placeholders, not computed intensities. For atoms beyond Rn use numerical
+at nearby geometries invalidate a difference. Only native \fB\-\-hess\fP with
+\fB\-\-hess\-source\fP \f(CRanalytic\fP or \f(CRresponse\fP computes IR intensities. Otherwise
+IR entries, like all Raman entries, are placeholders. For atoms beyond Rn use numerical
 Hessians instead of the D2 model. Other Hamiltonians, \fB\-\-restart\fP, solvation,
 generic property requests and \fB\-\-json\fP are unsupported and cause an error.
 .RE
@@ -514,7 +515,18 @@ counters and convergence history
 .sp
 \fB\-\-hess\fP
 .RS 4
-perform a numerical hessian calculation on input geometry
+calculate the Hessian on the input geometry; \f(CR\-\-hess\-source\fP selects its
+source. Numerical is the default. Analytic and response require g\-xTB 2.0.1,
+no fixed/frozen atoms, no ODLR and one Hessian worker. Analytic retains local
+stencils; response uses the response step. Neither source supports Raman.
+.RE
+.sp
+\fB\-\-hess\-source\fP \fISOURCE\fP
+.RS 4
+Hessian source for native \f(CR\-\-hess\fP and the final Hessian of \f(CR\-\-ohess\fP: one of
+\f(CRnumerical\fP (default), \f(CRanalytic\fP or \f(CRresponse\fP. Analytic and response use a
+method\-specific SCC accuracy default of 1e\-7; explicit \f(CR\-\-acc\fP overrides it.
+Leave \f(CR\-\-acc\fP unset for the tight default. Nonstationary references fail.
 .RE
 .sp
 \fB\-\-ohess\fP [\fILEVEL\fP]
@@ -665,10 +677,13 @@ atom at \f(CRnormal\fP, clamped to 200..10000).
 .sp
 \fB\-\-lopt\-hessian\fP \fISOURCE\fP
 .RS 4
-Hessian backend, one of \f(CRnumerical\fP (default; the suite's own central
-differences of the electronic gradient), \f(CRmodel\fP (Lindh\-D2 model Hessian
-from \f(CRsrc/model_hessian\fP) or \f(CRfile\fP (read the TURBOMOLE layout written by an
-earlier run, see \f(CR\-\-lopt\-hessian\-file\fP). The numerical source costs 6N
+Hessian source, one of \f(CRnumerical\fP (default; central differences of the
+electronic gradient), \f(CRmodel\fP (Lindh\-D2), \f(CRfile\fP (see
+\f(CR\-\-lopt\-hessian\-file\fP), \f(CRanalytic\fP or \f(CRresponse\fP. The last two require
+g\-xTB 2.0.1, no fixed/frozen atoms, no ODLR and one Hessian worker. Analytic
+retains local stencils; response uses the response step. Raman is not
+available. Reference accuracy: \f(CR\-\-lopt\-sccacc\fP overrides explicit \f(CR\-\-acc\fP,
+otherwise the default is 1e\-7. The numerical source costs 6N
 displaced single points; one line names that number before the first
 displacement starts, and every periodic rebuild announces itself the same
 way (see \f(CR\-\-lopt\-recalc\fP). The \f(CRmodel\fP and \f(CRfile\fP sources evaluate nothing
@@ -874,8 +889,11 @@ serially with a warning. Ignored by the \f(CRmodel\fP and
 .sp
 \fB\-\-lscan\-hessian\fP \fISOURCE\fP
 .RS 4
-Hessian backend of the scan points, one of \f(CRnumerical\fP (default), \f(CRmodel\fP or
-\f(CRfile\fP.
+Hessian source of the scan points: \f(CRnumerical\fP (default), \f(CRmodel\fP, \f(CRfile\fP,
+\f(CRanalytic\fP or \f(CRresponse\fP. The last two require g\-xTB 2.0.1, no fixed/frozen
+atoms, no ODLR and one Hessian worker. Analytic retains local stencils;
+response uses the response step. Raman is not available. Their SCC accuracy
+defaults to 1e\-7; \f(CR\-\-lscan\-sccacc\fP takes precedence over explicit \f(CR\-\-acc\fP.
 .RE
 .sp
 \fB\-\-lscan\-hessian\-file\fP \fINAME\fP
@@ -1039,7 +1057,11 @@ wavefunction restart policy of the engine, \f(CRoff\fP (default), \f(CRpin\fP or
 .sp
 \fB\-\-lts\-hessian\fP \fISOURCE\fP
 .RS 4
-Hessian backend, one of \f(CRnumerical\fP (default), \f(CRmodel\fP (Lindh\-D2) or \f(CRfile\fP.
+Hessian source: \f(CRnumerical\fP (default), \f(CRmodel\fP (Lindh\-D2), \f(CRfile\fP, \f(CRanalytic\fP
+or \f(CRresponse\fP. The last two require g\-xTB 2.0.1, no fixed/frozen atoms, no
+ODLR and one Hessian worker. Analytic retains local stencils; response uses
+the response step. Raman is not available. Their SCC accuracy defaults to
+1e\-7; \f(CR\-\-lts\-sccacc\fP takes precedence over explicit \f(CR\-\-acc\fP.
 .RE
 .sp
 \fB\-\-lts\-hessian\-file\fP \fINAME\fP
@@ -1376,7 +1398,11 @@ the endpoint counts as having reached a minimum, in bohr (default 0.18897).
 .sp
 \fB\-\-lirc\-hessian\fP \fISOURCE\fP
 .RS 4
-Hessian backend, one of \f(CRnumerical\fP (default), \f(CRmodel\fP (Lindh\-D2) or \f(CRfile\fP.
+Hessian source: \f(CRnumerical\fP (default), \f(CRmodel\fP (Lindh\-D2), \f(CRfile\fP, \f(CRanalytic\fP
+or \f(CRresponse\fP. The last two require g\-xTB 2.0.1, no fixed/frozen atoms, no
+ODLR and one Hessian worker. Analytic retains local stencils; response uses
+the response step. Raman is not available. Their SCC accuracy defaults to
+1e\-7; \f(CR\-\-lirc\-sccacc\fP takes precedence over explicit \f(CR\-\-acc\fP.
 .RE
 .sp
 \fB\-\-lirc\-hessian\-file\fP \fINAME\fP
@@ -1426,8 +1452,12 @@ wavefunction restart policy of the engine, \f(CRoff\fP (default), \f(CRpin\fP or
 .sp
 \fB\-\-lvib\-hessian\fP \fISOURCE\fP
 .RS 4
-Hessian backend of the frequency task, one of \f(CRnumerical\fP (default), \f(CRmodel\fP
-(Lindh\-D2) or \f(CRfile\fP (read the Hessian of an earlier run).
+Hessian source of the frequency task: \f(CRnumerical\fP (default), \f(CRmodel\fP, \f(CRfile\fP,
+\f(CRanalytic\fP or \f(CRresponse\fP. The last two require g\-xTB 2.0.1, no fixed/frozen
+atoms, no ODLR and one Hessian worker. Analytic retains local stencils;
+response uses the response step. Raman is not available. Their SCC accuracy
+defaults to 1e\-7; \f(CR\-\-lvib\-sccacc\fP overrides explicit \f(CR\-\-acc\fP. Raman is not available;
+suite vibrational intensity columns remain placeholders.
 .RE
 .sp
 \fB\-\-lvib\-hessian\-file\fP \fINAME\fP

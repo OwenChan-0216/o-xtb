@@ -83,11 +83,12 @@ module xtb_landscape_engine
       & p_landscape_restart_off, p_landscape_restart_pin, p_landscape_restart_warm, &
       & landscape_restart_name, landscape_log_failed, landscape_value_present
    use xtb_landscape_coords, only : geometry_pack
-   use xtb_hessian_request, only : hessian_request, new_hessian_request, hess_numerical
+   use xtb_hessian_request, only : hessian_request, new_hessian_request, hess_numerical, &
+      & hess_analytic, hess_response
    use xtb_landscape_constraints, only : landscape_frozen_mask
    use xtb_landscape_hessian, only : landscape_hessian_provider, &
       & landscape_numerical_hessian_provider, landscape_model_hessian_provider, landscape_hessian_file, &
-      & new_landscape_hessian_provider
+      & landscape_gxtb_hessian_provider, new_landscape_hessian_provider
    implicit none(type, external)
    private
 
@@ -722,8 +723,31 @@ subroutine engine_hessian(self, env, mol, chk, hess, fail, step, final_err, proj
       call new_hessian_request(self%last_hessian, provider_name, step_used, &
          & self%ctrl%hess_acc, policy, landscape_restart_name(self%ctrl%restart_mode), &
          & mol%n, fixed=fixed_xyz(::3))
+      if (self%last_hessian%source_id == hess_analytic .or. &
+            & self%last_hessian%source_id == hess_response) then
+         select type (backend => self%calc)
+         class is (TGxTBCalculator)
+            continue
+         class default
+            call env%error("g-xTB Hessian sources require --gxtb", source)
+            fail = .true.
+            return
+         end select
+         if (self%ctrl%hess_jobs > 1) then
+            call env%error("g-xTB Hessian sources do not support concurrent Hessian workers", source)
+            fail = .true.
+            return
+         end if
+         if (any(self%last_hessian%fixed)) then
+            call env%error("g-xTB Hessian sources do not support fixed atoms", source)
+            fail = .true.
+            return
+         end if
+      end if
       select type (hp => self%hp)
       type is (landscape_numerical_hessian_provider)
+         hp%sccacc = self%last_hessian%scf_accuracy
+      type is (landscape_gxtb_hessian_provider)
          hp%sccacc = self%last_hessian%scf_accuracy
       type is (landscape_hessian_file)
          if (allocated(hp%filename)) self%last_hessian%filename = hp%filename
@@ -929,6 +953,16 @@ subroutine engine_report_unused_hess_step(self, unit)
    character(len=:), allocatable :: reason
 
    reason = ""
+   if (self%n_hess > 0) then
+      select case (self%last_hessian%source_id)
+      case (hess_response)
+         return
+      case (hess_analytic)
+         if (allocated(self%ctrl%hess_step_source)) &
+            & write(unit,'(1x,a)') '(not used: analytic Hessian has no adjustable displacement step)'
+         return
+      end select
+   end if
    if (self%n_hess_fd > 0) then
       return
    else if (.not. allocated(self%ctrl%hess_step_source) .and. &

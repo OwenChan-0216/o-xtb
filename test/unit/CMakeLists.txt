@@ -3888,6 +3888,9 @@ foreach(case IN ITEMS opt reaction guards)
   add_test(NAME "o-xtb/gxtb-pes-${case}" COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/gxtb_pes_check.py" "$<TARGET_FILE:${XTB_EXE_NAME}>" "${case}")
 endforeach()
+add_test(NAME "o-xtb/gxtb-hessian-sources" COMMAND "${Python3_EXECUTABLE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/gxtb_hessian_sources_check.py" "$<TARGET_FILE:${XTB_EXE_NAME}>")
+set_tests_properties("o-xtb/gxtb-hessian-sources" PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1")
 add_test(NAME "o-xtb/gxtb-cli" COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/gxtb_cli_check.py" "$<TARGET_FILE:${XTB_EXE_NAME}>")
 foreach(probe IN ITEMS kernel response tangent response_hessian explicit analytic_hessian)

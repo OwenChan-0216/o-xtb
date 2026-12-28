@@ -33,21 +33,26 @@ orbital-pair Jacobian. Finite-temperature calculations project out the
 chemical-potential direction separately for each spin. A successful result
 contains spin-resolved density, energy-weighted density and total Fock
 derivatives, iteration count and relative residual. Unstable or unconverged
-solves return an environment error, not a numerical fallback. This is an
-internal Fortran API, **not** a new CLI Hessian source: the nuclear
-perturbations in `test/unit/gxtb_response_probe.f90` are constructed by
-finite differences for testing only. `--gxtb --hess` and `--lvib` still
-use numerical Hessians by default.
+solves return an environment error, not a numerical fallback. This internal
+API also underlies the g-xTB `response` Hessian source. Native
+`--gxtb --hess --hess-source response` and `analytic` are available, as are
+suite `--l*-hessian response|analytic` settings where the selected algorithm
+requests a Hessian. The nuclear perturbations in
+`test/unit/gxtb_response_probe.f90` remain finite differences for validation.
+Numerical Hessians remain the default.
 
 ## PES validation and limits
 
-The two numerical Hessian routes use independent central differences of
-cold analytic gradients. `--hess` uses the native frequency driver;
-`--lvib` uses the suite provider and accepts `--lvib-hess-step` (bohr),
-`--lvib-sccacc` and `--lvib-hess-jobs`. Compare at a stationary geometry:
-projection conventions can differ away from stationarity. Reported zero IR
-and Raman intensities are placeholders. D2 model Hessians are not defined
-beyond Rn. Cold starts do not guarantee following the same electronic root
+Numerical Hessian routes use central differences of cold analytic gradients.
+Native `--hess` supports `--hess-source numerical|analytic|response`; its
+analytic and response g-xTB routes include dipole IR intensities. Suite
+`--lvib --lvib-hessian analytic|response` can use the same g-xTB derivatives,
+but suite IR/Raman intensity columns remain zero placeholders. Analytic and
+response require no fixed/frozen atoms, ODLR disabled and one Hessian worker;
+SCC accuracy defaults to 1e-7, with explicit task-specific `--l*-sccacc`
+preceding explicit `--acc`. Compare at a stationary geometry: projection
+conventions can differ away from stationarity. D2 model Hessians are not
+defined beyond Rn. Cold starts do not guarantee following the same electronic root
 across geometries: inspect step and SCF sensitivity before interpreting
 soft modes or near-degenerate electronic states.
 

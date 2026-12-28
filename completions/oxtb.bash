@@ -16,6 +16,7 @@ _oxtb_spellings='
   --opt
   --cycles
   --hess
+  --hess-source
   --ohess
   --bhess
   --o1nh
@@ -299,6 +300,10 @@ _oxtb()
         COMPREPLY=( $(compgen -W 'crude sloppy loose lax normal tight verytight vtight extreme superloose' -- "$cur") )
         return 0
         ;;
+    --hess-source)
+        COMPREPLY=( $(compgen -W 'numerical analytic response' -- "$cur") )
+        return 0
+        ;;
     --ohess)
         COMPREPLY=( $(compgen -W 'crude sloppy loose lax normal tight verytight vtight extreme superloose' -- "$cur") )
         return 0
@@ -324,7 +329,7 @@ _oxtb()
         return 0
         ;;
     --lopt-hessian)
-        COMPREPLY=( $(compgen -W 'numerical model file' -- "$cur") )
+        COMPREPLY=( $(compgen -W 'numerical model file analytic response' -- "$cur") )
         return 0
         ;;
     --lopt-restart)
@@ -356,7 +361,7 @@ _oxtb()
         return 0
         ;;
     --lscan-hessian)
-        COMPREPLY=( $(compgen -W 'numerical model file' -- "$cur") )
+        COMPREPLY=( $(compgen -W 'numerical model file analytic response' -- "$cur") )
         return 0
         ;;
     --lts-method)
@@ -380,7 +385,7 @@ _oxtb()
         return 0
         ;;
     --lts-hessian)
-        COMPREPLY=( $(compgen -W 'numerical model file' -- "$cur") )
+        COMPREPLY=( $(compgen -W 'numerical model file analytic response' -- "$cur") )
         return 0
         ;;
     --lirc-method)
@@ -392,7 +397,7 @@ _oxtb()
         return 0
         ;;
     --lirc-hessian)
-        COMPREPLY=( $(compgen -W 'numerical model file' -- "$cur") )
+        COMPREPLY=( $(compgen -W 'numerical model file analytic response' -- "$cur") )
         return 0
         ;;
     --lirc-restart)
@@ -400,7 +405,7 @@ _oxtb()
         return 0
         ;;
     --lvib-hessian)
-        COMPREPLY=( $(compgen -W 'numerical model file' -- "$cur") )
+        COMPREPLY=( $(compgen -W 'numerical model file analytic response' -- "$cur") )
         return 0
         ;;
     --lvib-restart)

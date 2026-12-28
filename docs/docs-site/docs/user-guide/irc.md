@@ -27,6 +27,14 @@ corrector (`--lirc-micro-cycles`, `--lirc-micro-thresh`), the endpoint handling
 (`--lirc-level`, `--lirc-max-steps`).  `--lirc-oneway` follows only the forward
 direction.
 
+Where the selected integrator requests a Hessian, `--lirc-hessian` selects
+`numerical` (default), `model`, `file`, `analytic` or `response`; selecting a
+source does not make every integrator consume it. Analytic and response require
+g-xTB 2.0.1, no fixed/frozen atoms, ODLR disabled and one Hessian worker.
+For g-xTB their SCC accuracy defaults to `1e-7`; explicit `--lirc-sccacc`
+overrides explicit `--acc`, which overrides that default. These choices do not
+provide IR intensities.
+
 !!! warning "`--lirc-adaptive` only affects `gs`"
     The adaptive-step switch is read by the `gs` integrator only.  For
     `lqa`, `hpc` and `eulerpc` it is a silent no-op, and the step stays at

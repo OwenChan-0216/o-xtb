@@ -232,6 +232,8 @@ contains
       logical :: tblite_backend ! GFN-xTB methods are evaluated with tblite
       ! logical for checking whether ODLR approximation can be used
       logical :: odlr_valid
+      character(len=9) :: native_hessian_source
+      logical :: native_hessian_source_set, lvib_hessian_source_set
 
 !! ========================================================================
 !  debugging variables for numerical gradient
@@ -322,7 +324,29 @@ contains
       ! read the command line arguments
       call parseArguments(env, argParser, xcontrol, fnv, lgrad, &
          & restart, gsolvstate, strict, copycontrol, coffee, printTopo, oniom, dipro, tblite, lset, &
-         & lsset, lvset, ltset, lircset, landscape_native_engine, acc_was_set, gx)
+         & lsset, lvset, ltset, lircset, landscape_native_engine, acc_was_set, gx, &
+         & native_hessian_source, native_hessian_source_set, lvib_hessian_source_set)
+      if (native_hessian_source_set) then
+         if (set%runtyp /= p_run_hess .and. set%runtyp /= p_run_ohess) &
+            & call env%error('--hess-source is only valid with --hess or --ohess', source)
+         if (set%runtyp == p_run_ohess) then
+            if (lvib_hessian_source_set) &
+               & call env%error('--hess-source conflicts with explicit --lvib-hessian', source)
+            lvset%hessian_source = native_hessian_source
+         end if
+         if (native_hessian_source /= 'numerical') then
+            if (.not. gx%enabled) &
+               & call env%error('--hess-source analytic/response requires --gxtb', source)
+            if (set%o1numhess) &
+               & call env%error('--hess-source analytic/response is incompatible with --o1nh', source)
+         end if
+      end if
+      call check_curvature(env,lset,gx%enabled,acc_was_set)
+      call check_curvature(env,lsset,gx%enabled,acc_was_set)
+      call check_curvature(env,ltset,gx%enabled,acc_was_set)
+      call check_curvature(env,lircset,gx%enabled,acc_was_set)
+      call check_curvature(env,lvset,gx%enabled,acc_was_set)
+      call env%checkpoint('Invalid Hessian source selection')
       if (gx%enabled) then
          if (allocated(gx%unsupported)) call env%error('--gxtb is incompatible with '//gx%unsupported, source)
          if (gx%invalid) call env%error('Invalid or repeated option for --gxtb', source)
@@ -672,6 +696,13 @@ contains
             if (.not.gx%thermal) set%etemp=0.0_wp
             mol%chrg=real(set%ichrg,wp)
             mol%uhf=merge(set%nalphabeta,-1,gx%spin)
+            if (fixset%n>0.or.freezeset%n>0) then
+               associate (sources => [character(16) :: native_hessian_source,lset%hessian_source, &
+                     & lsset%hessian_source,ltset%hessian_source,lircset%hessian_source,lvset%hessian_source])
+                  if (any(sources=='analytic').or.any(sources=='response')) &
+                     & call env%error('Analytic and response Hessians do not support fixed or frozen atoms',source)
+               end associate
+            end if
             call env%checkpoint('Invalid --gxtb molecular input')
             env%strict=strict
             if (suite) then
@@ -682,9 +713,19 @@ contains
                lvset%input_file=fname
                call landscape_engine_banner(env%unit,set%runtyp,landscape_native_engine,lset,lsset,ltset,lircset)
             end if
-            if (set%runtyp==p_run_hess.or.set%runtyp==p_run_lvib.or.set%runtyp==p_run_ohess) &
-               & write(env%unit,'(a)') '   g-xTB: IR and Raman intensities unavailable; zeros are placeholders.'
+            if (set%runtyp==p_run_hess.and.native_hessian_source/='numerical') then
+               write(env%unit,'(a)') '   g-xTB: IR from dipole derivatives; Raman unavailable.'
+            else if (set%runtyp==p_run_hess.or.set%runtyp==p_run_lvib.or.set%runtyp==p_run_ohess) then
+               write(env%unit,'(a)') '   g-xTB: IR and Raman intensities unavailable; zeros are placeholders.'
+            end if
             call newGxTBCalculator(calc,set%acc,set%etemp,set%maxscciter)
+            if (set%runtyp == p_run_hess .or. set%runtyp == p_run_ohess) then
+               select type (calc)
+               type is (TGxTBCalculator)
+                  calc%hessian_source = native_hessian_source
+                  if (acc_was_set) calc%reference_accuracy = set%acc
+               end select
+            end if
             call calc%writeInfo(env%unit,mol)
             allocate(g(3,mol%n))
             call start_timing(2)
@@ -692,7 +733,11 @@ contains
             call stop_timing(2)
             call env%checkpoint('g-xTB single point failed')
             if (set%runtyp==p_run_hess) then
-               call numhess_header(env%unit)
+               if (native_hessian_source_set .and. native_hessian_source /= 'numerical') then
+                  write(env%unit,'(a)') '| '//trim(native_hessian_source)//' Hessian |'
+               else
+                  call numhess_header(env%unit)
+               end if
                call start_timing(5)
                call numhess(env,mol,chk,calc,egap,set%etemp,set%maxscciter,etot,g,sigma,fres)
                call stop_timing(5)
@@ -1926,13 +1971,27 @@ contains
 
    end subroutine xtbMain
 
+   !> Bind stationary-reference accuracy independently of FD defaults.
+   subroutine check_curvature(env,settings,gxtb,explicit_acc)
+      use xtb_landscape_settings, only: landscape_settings
+      type(TEnvironment), intent(inout) :: env
+      class(landscape_settings), intent(inout) :: settings
+      logical, intent(in) :: gxtb,explicit_acc
+      if (settings%hessian_source/='analytic'.and.settings%hessian_source/='response') return
+      if (.not.gxtb) call env%error('Analytic and response Hessians require --gxtb')
+      if (settings%engine%hess_jobs>1.or.settings%engine%odlr) &
+         & call env%error('Analytic and response Hessians do not support ODLR or multiple Hessian workers')
+      if (.not.allocated(settings%engine%hess_acc_source)) &
+         & settings%engine%hess_acc=merge(set%acc,1.e-7_wp,explicit_acc)
+   end subroutine check_curvature
+
    ! Fail closed for properties or engines that require a native wavefunction.
    subroutine gx_note_flag(gx,name)
       type(gx_request), intent(inout) :: gx
       character(len=*), intent(in) :: name
       select case(name)
       case ('--gxtb','--sp','--scc','--grad','--ljson','--norestart','--strict','--namespace', &
-         & '-P','--parallel','--blas-threads','-o','--opt','--ohess','--hess','--cycles','--method', &
+         & '-P','--parallel','--blas-threads','-o','--opt','--ohess','--hess','--hess-source','--cycles','--method', &
          & '--lopt','--lscan','--lts','--lirc','--lvib')
          return
       case ('-I','--input')
@@ -2033,7 +2092,8 @@ contains
    !> Parse command line arguments and forward them to settings
    subroutine parseArguments(env, args, inputFile, paramFile, lgrad, &
          & restart, gsolvstate, strict, copycontrol, coffee, printTopo, oniom, dipro, tblite, lset, &
-         & lsset, lvset, ltset, lircset, landscape_native_engine, acc_was_set, gx)
+         & lsset, lvset, ltset, lircset, landscape_native_engine, acc_was_set, gx, &
+         & native_hessian_source, native_hessian_source_set, lvib_hessian_source_set)
 
       use xtb_mctc_global, only: persistentEnv
 
@@ -2114,6 +2174,8 @@ contains
       !> process (C API) starts clean.
       logical, intent(out) :: acc_was_set
       type(gx_request), intent(out) :: gx
+      character(len=9), intent(out) :: native_hessian_source
+      logical, intent(out) :: native_hessian_source_set, lvib_hessian_source_set
 
 !$    integer :: omp_get_num_procs
       integer :: nFlags
@@ -2287,6 +2349,9 @@ contains
       lts_max_steps_given = .false.
       lirc_max_steps_given = .false.
       acc_was_set = .false.
+      native_hessian_source = 'numerical'
+      native_hessian_source_set = .false.
+      lvib_hessian_source_set = .false.
       lopt_recalc_given = .false.
       lopt_recalc_value = 0
       landscape_parallel_team = 0
@@ -3036,6 +3101,25 @@ contains
                ! integer above cannot tell `banana` from `normal` and cannot
                ! carry the suite-only `superloose` (section 3.5, F3)
                landscape_opt_level_name = sec
+            end if
+
+         case ('--hess-source')
+            if (native_hessian_source_set) then
+               call env%error('Repeated --hess-source', source)
+            else
+               native_hessian_source_set = .true.
+            end if
+            call args%nextArg(sec)
+            if (.not.allocated(sec)) then
+               call env%error('--hess-source requires numerical, analytic, or response', source)
+            else
+               sec = landscape_lowercase(sec)
+               select case (trim(sec))
+               case ('numerical','analytic','response')
+                  native_hessian_source = sec
+               case default
+                  call env%error('Invalid --hess-source '//trim(sec)//'; expected numerical, analytic, or response', source)
+               end select
             end if
 
          case ('--hess')
@@ -4878,6 +4962,7 @@ contains
             call select_runtyp(env, 'lvib', '--lvib', selected_runtyp, selected_runtyp_flag)
 
          case ('--lvib-hessian')
+            lvib_hessian_source_set = .true.
             ! Hessian backend of the frequency task
             call select_runtyp(env, 'lvib', '--lvib-hessian', selected_runtyp, selected_runtyp_flag)
             call args%nextArg(sec)

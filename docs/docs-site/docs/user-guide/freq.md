@@ -2,12 +2,14 @@
 
 Two run types do harmonic analysis:
 
-* `--hess` - the native numerical Hessian of the input geometry;
+* `--hess` - the native Hessian of the input geometry;
 * `--lvib` - the suite's frequency task: harmonic frequencies, normal modes
   and a thermodynamic table.
 
-`--ohess` first minimises the geometry with the suite and then runs the
-harmonic analysis, so it is the usual way to characterise a stationary point.
+`--ohess` first minimises the geometry and then runs frequency analysis. Its
+native or suite route depends on the selected optimizer; suite vibration
+outputs retain zero IR/Raman intensity placeholders, unlike native g-xTB
+`--hess` analytic/response IR.
 
 ```bash
 oxtb water.xyz --gfn 2 --lvib
@@ -15,13 +17,40 @@ oxtb water.xyz --gfn 2 --lvib
 
 ## How the Hessian is built
 
-The Hessian is **numerical**: central differences of the electronic gradient,
-with a finite-difference step of 0.005 bohr and an SCC accuracy of 0.3 for the
-displaced points.  `--lvib-hessian` selects `numerical` (the default), `model`
-(the Lindh-D2 model Hessian) or `file` (read a Hessian written by an earlier
-run, named by `--lvib-hessian-file`).  `--lvib-hess-step` and `--lvib-sccacc`
-change the step and the displacement SCC accuracy.  Trailing translations and
-rotations are projected out of the Hessian unless `--lvib-no-project` is given.
+The default Hessian source remains **numerical**: central differences of the
+electronic gradient, with a finite-difference step of 0.005 bohr and an SCC
+accuracy of 0.3 for displaced points. For g-xTB 2.0.1, two additional
+sources solve the electronic response at one stationary SCF reference per
+Hessian. Neither performs displaced SCF calculations.
+
+* `analytic` combines explicit second derivatives with the electronic
+  response. Some local terms use four-point stencils; the method is not
+  entirely closed-form.
+* `response` differences the gradient functional using the first-order
+  density response. Use `--lvib-hess-step` to check step sensitivity.
+
+```bash
+oxtb water.xyz --gxtb --hess --hess-source analytic
+oxtb water.xyz --gxtb --ohess tight --hess-source analytic
+oxtb water.xyz --gxtb --lvib --lvib-hessian response --lvib-hess-step 0.002
+```
+
+Run each command in a separate directory. Only the first route computes IR
+intensities from dipole derivatives. `--ohess` selects the source for the
+frequency stage, not the optimizer. Both new sources require no fixed or
+frozen atoms, ODLR disabled and one Hessian worker. Neither supplies Raman.
+Reference accuracy defaults to `1e-7`; explicit `--acc` overrides it. If the
+SCF is not stationary enough, the run fails rather than switching methods.
+
+The suite's `--lvib-hessian` accepts `numerical` (default), `model` (Lindh-D2),
+`file`, `analytic` or `response`. The analytic and response choices require
+g-xTB 2.0.1, no fixed/frozen atoms, ODLR disabled and one Hessian worker.
+Their IR/Raman intensity columns remain zero placeholders, not calculated
+intensities. Their SCC accuracy is `1e-7` by default; explicit
+`--lvib-sccacc` takes precedence over explicit `--acc`, which takes precedence
+over that default. `--lvib-hess-step` and `--lvib-sccacc` tune the numerical
+provider. Trailing translations and rotations are projected out unless
+`--lvib-no-project` is given.
 
 `g98.out` and `vibspectrum` use the same names and formats as the native
 `--hess` output, so downstream tools that read the native files keep working.

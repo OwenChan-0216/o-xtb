@@ -43,7 +43,7 @@ choice does not silently fall back to a different Hamiltonian.
 | Transition-state search | `--lts --lts-method prfo\|bprfo\|dimer` | **Verified** single-ended saddle methods. |
 | Reaction path | `--lts --lts-method neb\|cineb\|autoneb\|string\|gsm` | **Verified** suite implementations; algorithm tests include `o-xtb/landscape-path`. This is not a promise of convergence for arbitrary endpoints. |
 | IRC | `--lirc --lirc-method gs\|hpc\|lqa\|eulerpc` | **Verified** suite implementations; `o-xtb/landscape-irc`. `$fix` with IRC is rejected. |
-| Hessian / frequencies | `--hess`, `--lvib`; `--ohess` optimizes then computes frequencies | **Verified** on the covered molecular cases. `--hess` is the native numerical Hessian route; `--lvib` is the Landscape vibrational task. Do not assume `--ohess` produces frequencies after an optimization failure. |
+| Hessian / frequencies | `--hess`, `--lvib`; `--ohess` optimizes then computes frequencies | **Verified** on covered molecular cases. Native `--hess` accepts `--hess-source numerical|analytic|response`; analytic/response are g-xTB-only and include dipole IR intensities. Suite `--lvib` and suite `--ohess` can select suite Hessian sources, but their intensity entries remain zero placeholders. Do not assume `--ohess` produces frequencies after an optimization failure. |
 | Molecular dynamics | `--md` | Native task; **limited** here to the ordinary supported calculator/build path. No claim that Landscape algorithms replace MD. |
 | Other native run types | `--bhess`, `--omd`, `--mdopt`, `--screen` | **Limited**: `--mdopt` reads `xtb.trj` and `--screen` reads `xtbscreen.xyz`. Other calculator combinations are **unverified** here. |
 
@@ -104,14 +104,19 @@ for projected fixed-atom steps. Internal finite-difference probes can displace
 fixed coordinates; accepted geometries cannot. Relevant gates include
 `xtb/landscape-fix-rfo` and the `landscape` unit tests.
 
-Landscape Hessian choices are `numerical`, `model`, and `file` where exposed
-by the task. The numerical provider uses central differences; the model
-provider uses the model Hessian; `file` reads a supplied Hessian. A file is
+Landscape Hessian choices are `numerical`, `model`, `file`, `analytic` and
+`response` where exposed by the task. Numerical uses central differences;
+`model` uses the Lindh-D2 model and `file` reads a supplied Hessian. The
+analytic and response sources are g-xTB 2.0.1-only, require no fixed/frozen
+atoms, ODLR disabled and one Hessian worker. Their SCC accuracy defaults to
+`1e-7`; explicit task-specific `--l*-sccacc` takes precedence over explicit
+`--acc`, which takes precedence over that default. They calculate Hessians but
+do not make suite IR intensity columns physical: suite `--lvib`/`--ohess`
+intensity values remain zero placeholders. A source is used only by an
+algorithm that requests a Hessian; for example, `--lopt` requires RFO, while
+dimer and some path/integrator routes do not request one. A Hessian file is
 not consumed merely because a `--l*-hessian-file` option is present: select
-`--l*-hessian file` and use a task/engine that requests it. Missing or
-inapplicable files can fail the run. The optional concurrent finite-difference
-worker pool (`--l*-hess-jobs > 1`) requires `OMP_NUM_THREADS=1`; worker
-processes inside a threaded run are refused.
+`--l*-hessian file` and use a Hessian-consuming algorithm.
 
 Restart policies (`off`, `pin`, `warm`) are available on the Landscape tasks
 that expose `--l*-restart`. They control electronic restart behavior, not

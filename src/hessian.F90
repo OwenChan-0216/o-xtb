@@ -55,7 +55,7 @@ subroutine numhess( &
    use xtb_metadynamic
 
    use xtb_ptb_calculator, only: TPTBCalculator, newPTBcalculator
-   use xtb_gxtb_calculator, only: accepts_host_restart
+   use xtb_gxtb_calculator, only: accepts_host_restart,TGxTBCalculator
 
    implicit none
 
@@ -120,6 +120,7 @@ subroutine numhess( &
    type(TMolecule) :: tmol
    type(hessian_request) :: request
    integer :: nfrozen
+   character(len=9) :: hessian_source
 
    logical :: ex,rd,restart
    integer :: ich ! file handle
@@ -158,7 +159,13 @@ subroutine numhess( &
    scalh=set%scale_hess
 
    restart=accepts_host_restart(calc)
-   call new_hessian_request(request, 'numerical', step, acc, &
+   hessian_source = 'numerical'
+   select type (calc)
+   type is (TGxTBCalculator)
+      hessian_source = calc%hessian_source
+      if (hessian_source /= 'numerical') acc = calc%reference_accuracy
+   end select
+   call new_hessian_request(request, trim(hessian_source), step, acc, &
       & merge('fixed-rotation', 'translation-rt', fixset%n > 0), &
       & merge('host-restart', 'cold-start  ', restart), mol%n)
    do a = 1, freezeset%n
@@ -176,6 +183,16 @@ subroutine numhess( &
       request%fixed(fixset%atoms(a)) = .true.
    end do
    nfrozen = count(request%frozen)
+   if (request%source /= 'numerical') then
+      if (nfrozen > 0 .or. any(request%fixed)) then
+         call env%error('Analytic/response Hessian does not support frozen or fixed atoms', source)
+         return
+      end if
+      if (set%o1numhess) then
+         call env%error('ODLR is only available with a numerical Hessian', source)
+         return
+      end if
+   end if
    res%n3true = n3 - 3*nfrozen
    call calc%singlepoint(env, mol, chk0, 0, restart, res%etot, res%grad, sr, egap, sccr)
    call env%check(exitRun)
@@ -185,8 +202,13 @@ subroutine numhess( &
    write(env%unit,'(''kpush                :'',F10.5)') metaset%factor(metaset%nstruc)
    write(env%unit,'(''alpha                :'',F10.5)') metaset%global_width
    end if
-   write(env%unit,'(''step length          :'',F10.5)') step
-   write(env%unit,'(''SCC accuracy         :'',F10.5)') acc
+   if (request%source == 'numerical') then
+      write(env%unit,'(''step length          :'',F10.5)') step
+      write(env%unit,'(''SCC accuracy         :'',F10.5)') acc
+   else
+      write(env%unit,'(''Hessian source       :'',1x,a)') trim(request%source)
+      if (request%source=='response') write(env%unit,'(a,es12.4,a)') 'response step: ',step,' bohr'
+   end if
    write(env%unit,'(''Hessian scale factor :'',F10.5)') scalh
    write(env%unit,'(''frozen atoms in %    :'',F10.5,i5)') &
       & real(nfrozen,wp)/real(mol%n,wp)*100,nfrozen
@@ -261,6 +283,11 @@ subroutine numhess( &
       dipd = 0.0_wp
       pold = 0.0_wp
       call calc%hessian(env, mol, chk0, indx(:nonfrozh), request%step, h, dipd)
+      call env%check(exitRun)
+      if (exitRun) then
+         calc%accuracy=set%acc
+         return
+      end if
    else
 !! ------------------------------------------------------------------------
 !  normal case

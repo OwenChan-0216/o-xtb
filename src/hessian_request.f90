@@ -23,16 +23,17 @@ module xtb_hessian_request
 
    public :: hessian_request, new_hessian_request, hessian_source_id
    integer, parameter, public :: hess_numerical = 1, hess_model = 2, hess_file = 3
-   character(9), parameter :: sources(*) = [character(9) :: 'numerical', 'model', 'file']
+   integer, parameter, public :: hess_analytic = 4, hess_response = 5
+   character(9), parameter :: sources(*) = [character(9) :: 'numerical', 'model', 'file', 'analytic', 'response']
 
    !> Explicit provenance and numerical policy for a Hessian build.
    type :: hessian_request
-      !> Source: numerical, model, or file.
+      !> Source: numerical, model, file, analytic or response.
       character(len=:), allocatable :: source
       integer :: source_id = 0 ! zero for a caller-provided custom provider
       !> Central-difference step in bohr.
       real(wp) :: step = 0.005_wp
-      !> SCF accuracy used by displaced single points.
+      !> SCF accuracy for displaced points or the stationary reference.
       real(wp) :: scf_accuracy = 0.3_wp
       !> Atom-level mask of skipped FD displacements ($fix freeze: in native runs).
       logical, allocatable :: frozen(:)

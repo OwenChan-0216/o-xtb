@@ -32,6 +32,15 @@ the other coordinates at every point with the inner engine selected by
 hartree/bohr^2 (the suite default is 0.5, deliberately different from the
 native `relaxed_scan` default of 0.05, which trades accuracy for step size).
 
+The scan-point Hessian source is selected with `--lscan-hessian`:
+`numerical` (default), `model`, `file`, `analytic` or `response`. Only the
+relaxed scan's `rfo` inner engine consumes a Hessian; rigid scans and other
+inner engines do not use these settings. Analytic and response require g-xTB
+2.0.1, no fixed/frozen atoms, ODLR disabled and one Hessian worker. For g-xTB
+their SCC accuracy defaults to `1e-7`; explicit `--lscan-sccacc` overrides
+explicit `--acc`, which overrides that default. These sources do not produce
+IR intensities.
+
 ## Output
 
 The scan is written to `xtbscan.log`, one XYZ frame per converged point, with

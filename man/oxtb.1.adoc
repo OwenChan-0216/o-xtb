@@ -95,8 +95,9 @@ OPTIONS
     The *--grad* run also writes `gradient`, `energy` and the `.engrad` file.
     Hessians default to central differences of gradients. To check stability,
     vary *--lvib-hess-step* (bohr) and *--lvib-sccacc*. Different SCF roots
-    at nearby geometries invalidate a difference. Zero IR and Raman entries are
-    placeholders, not computed intensities. For atoms beyond Rn use numerical
+    at nearby geometries invalidate a difference. Only native *--hess* with
+    *--hess-source* `analytic` or `response` computes IR intensities. Otherwise
+    IR entries, like all Raman entries, are placeholders. For atoms beyond Rn use numerical
     Hessians instead of the D2 model. Other Hamiltonians, *--restart*, solvation,
     generic property requests and *--json* are unsupported and cause an error.
 
@@ -384,8 +385,17 @@ NOTE: You can only select *one* runtyp, only the first runtyp will be used
     counters and convergence history
 
 *--hess*::
-    perform a numerical hessian calculation on input geometry
-    
+    calculate the Hessian on the input geometry; `--hess-source` selects its
+    source. Numerical is the default. Analytic and response require g-xTB 2.0.1,
+    no fixed/frozen atoms, no ODLR and one Hessian worker. Analytic retains local
+    stencils; response uses the response step. Neither source supports Raman.
+
+*--hess-source* 'SOURCE'::
+    Hessian source for native `--hess` and the final Hessian of `--ohess`: one of
+    `numerical` (default), `analytic` or `response`. Analytic and response use a
+    method-specific SCC accuracy default of 1e-7; explicit `--acc` overrides it.
+    Leave `--acc` unset for the tight default. Nonstationary references fail.
+
 *--ohess* ['LEVEL']::
     perform a numerical hessian calculation on a geometry optimized by the
     landscape suite (pass `--method ancopt` for the native `ancopt(3)`
@@ -502,10 +512,13 @@ MINIMISATION OPTIONS (--lopt)
     atom at `normal`, clamped to 200..10000).
 
 *--lopt-hessian* 'SOURCE'::
-    Hessian backend, one of `numerical` (default; the suite's own central
-    differences of the electronic gradient), `model` (Lindh-D2 model Hessian
-    from `src/model_hessian`) or `file` (read the TURBOMOLE layout written by an
-    earlier run, see `--lopt-hessian-file`). The numerical source costs 6N
+    Hessian source, one of `numerical` (default; central differences of the
+    electronic gradient), `model` (Lindh-D2), `file` (see
+    `--lopt-hessian-file`), `analytic` or `response`. The last two require
+    g-xTB 2.0.1, no fixed/frozen atoms, no ODLR and one Hessian worker. Analytic
+    retains local stencils; response uses the response step. Raman is not
+    available. Reference accuracy: `--lopt-sccacc` overrides explicit `--acc`,
+    otherwise the default is 1e-7. The numerical source costs 6N
     displaced single points; one line names that number before the first
     displacement starts, and every periodic rebuild announces itself the same
     way (see `--lopt-recalc`). The `model` and `file` sources evaluate nothing
@@ -661,8 +674,11 @@ SCAN OPTIONS (--lscan)
     `file` Hessian sources.
 
 *--lscan-hessian* 'SOURCE'::
-    Hessian backend of the scan points, one of `numerical` (default), `model` or
-    `file`.
+    Hessian source of the scan points: `numerical` (default), `model`, `file`,
+    `analytic` or `response`. The last two require g-xTB 2.0.1, no fixed/frozen
+    atoms, no ODLR and one Hessian worker. Analytic retains local stencils;
+    response uses the response step. Raman is not available. Their SCC accuracy
+    defaults to 1e-7; `--lscan-sccacc` takes precedence over explicit `--acc`.
 
 *--lscan-hessian-file* 'NAME'::
     file read by `--lscan-hessian file` (TURBOMOLE layout); silently discarded
@@ -772,7 +788,11 @@ TRANSITION STATE OPTIONS (--lts)
     wavefunction restart policy of the engine, `off` (default), `pin` or `warm`.
 
 *--lts-hessian* 'SOURCE'::
-    Hessian backend, one of `numerical` (default), `model` (Lindh-D2) or `file`.
+    Hessian source: `numerical` (default), `model` (Lindh-D2), `file`, `analytic`
+    or `response`. The last two require g-xTB 2.0.1, no fixed/frozen atoms, no
+    ODLR and one Hessian worker. Analytic retains local stencils; response uses
+    the response step. Raman is not available. Their SCC accuracy defaults to
+    1e-7; `--lts-sccacc` takes precedence over explicit `--acc`.
 
 *--lts-hessian-file* 'NAME'::
     file read by `--lts-hessian file` (TURBOMOLE layout); silently discarded
@@ -1005,7 +1025,11 @@ INTRINSIC REACTION COORDINATE OPTIONS (--lirc)
     the endpoint counts as having reached a minimum, in bohr (default 0.18897).
 
 *--lirc-hessian* 'SOURCE'::
-    Hessian backend, one of `numerical` (default), `model` (Lindh-D2) or `file`.
+    Hessian source: `numerical` (default), `model` (Lindh-D2), `file`, `analytic`
+    or `response`. The last two require g-xTB 2.0.1, no fixed/frozen atoms, no
+    ODLR and one Hessian worker. Analytic retains local stencils; response uses
+    the response step. Raman is not available. Their SCC accuracy defaults to
+    1e-7; `--lirc-sccacc` takes precedence over explicit `--acc`.
 
 *--lirc-hessian-file* 'NAME'::
     file read by `--lirc-hessian file` (TURBOMOLE layout); silently discarded
@@ -1043,8 +1067,12 @@ FREQUENCY AND THERMOCHEMISTRY OPTIONS (--lvib)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 *--lvib-hessian* 'SOURCE'::
-    Hessian backend of the frequency task, one of `numerical` (default), `model`
-    (Lindh-D2) or `file` (read the Hessian of an earlier run).
+    Hessian source of the frequency task: `numerical` (default), `model`, `file`,
+    `analytic` or `response`. The last two require g-xTB 2.0.1, no fixed/frozen
+    atoms, no ODLR and one Hessian worker. Analytic retains local stencils;
+    response uses the response step. Raman is not available. Their SCC accuracy
+    defaults to 1e-7; `--lvib-sccacc` overrides explicit `--acc`. Raman is not available;
+    suite vibrational intensity columns remain placeholders.
 
 *--lvib-hessian-file* 'NAME'::
     file read by `--lvib-hessian file` (TURBOMOLE layout). Unlike the other

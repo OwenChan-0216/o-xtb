@@ -9,7 +9,7 @@ and writes its own output files; the method inside a family is selected by a
 | [Geometry optimisation](opt.md) | `--opt`, `--lopt` | energy minimisation | `--lopt-engine` |
 | [Surface scans](scan.md) | `--lscan` | one- or two-dimensional surface scan | `--lscan-method` for the inner relaxation |
 | [Transition states](ts.md) | `--lts` | saddle search or chain-of-states path | `--lts-method` |
-| [Frequencies and thermochemistry](freq.md) | `--hess`, `--lvib` | harmonic analysis | `--lvib-hessian` |
+| [Frequencies and thermochemistry](freq.md) | `--hess`, `--lvib` | harmonic analysis | `--hess-source` (native), `--lvib-hessian` (suite) |
 | [Reaction paths](irc.md) | `--lirc` | intrinsic reaction coordinate | `--lirc-method` |
 
 Common to every family:

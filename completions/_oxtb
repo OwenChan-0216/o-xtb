@@ -11,7 +11,7 @@
 _oxtb()
 {
     if [[ $words[CURRENT-1] == --help || $words[CURRENT-1] == -h ]]; then
-        compadd -- --all --methods --periodic runtypes suite levels minimisation scan saddle band irc frequencies hamiltonian electronic external solvation analysis output workflow performance --scc --sp --grad -o --opt --cycles --hess --ohess --bhess --o1nh --imagmin --imagmax --md --metadyn --bias-input --gesc --omd --metaopt --path --modef --screen --mdopt --ewin --ljson --lopt --lscan --lts --lirc --lvib --method --lopt-engine --lopt-level --lopt-hessian --lopt-max-steps --lopt-recalc --lopt-hess-step --lopt-sccacc --lopt-hess-jobs --lopt-restart --lopt-hessian-file --lscan-coord --lscan-atoms --lscan-step --lscan-nstep --lscan-coord2 --lscan-atoms2 --lscan-step2 --lscan-nstep2 --lscan-mode --lscan-method --lscan-level --lscan-ndim --lscan-restart --lscan-oneway --lscan-cold-start --lscan-fc --lscan-expo --lscan-max-steps --lscan-hess-step --lscan-sccacc --lscan-hess-jobs --lscan-hessian --lscan-hessian-file --lts-method --lts-trust --lts-trust-max --lts-hlow --lts-max-steps --lts-level --lts-mode-overlap-min --lts-alpha --lts-micro-cycles --lts-target-mode --lts-init-mode --lts-escape-step --lts-delta --lts-dr --lts-rot-max-iter --lts-rot-alpha --lts-rot-frms --lts-ninit --lts-seed --lts-step-max --lts-step0 --lts-translate-max-iter --lts-recalc --lts-no-verify --lts-no-rigid --lts-restart --lts-hessian --lts-hessian-file --lts-hess-step --lts-step --lts-sccacc --lts-hess-jobs --lts-product --lts-images --lts-kmin --lts-kmax --lts-kdecay --lts-no-dynamic-k --lts-climb --lts-climb-switch --lts-no-idpp --lts-no-align --lts-relax-ends --lts-max-displ --lts-frms-avg --lts-frms-max --lts-autoneb-nstart --lts-autoneb-max-paths --lts-autoneb-max-depth --lts-autoneb-restart --lts-string-nnodes --lts-string-grow-tol --lts-string-ds --lts-string-nu2 --lts-string-grow-steps --lts-no-string-spline --lts-string-history --lirc-method --lirc-step --lirc-max-steps --lirc-level --lirc-swap --lirc-oneway --lirc-target-mode --lirc-micro-cycles --lirc-micro-thresh --lirc-euler-n --lirc-loose-cycles --lirc-mbs-tol --lirc-mbs-max-k --lirc-mbs-points --lirc-dwi-n --lirc-e-rise --lirc-erise-steps --lirc-grad-tol --lirc-osc-window --lirc-adaptive --lirc-recalc --lirc-no-endpoint-relax --lirc-endpoint-relax --lirc-rmsd-end --lirc-hessian --lirc-hessian-file --lirc-hess-step --lirc-step-hess --lirc-sccacc --lirc-hess-jobs --lirc-restart --lvib-hessian --lvib-hessian-file --lvib-hess-step --lvib-step --lvib-sccacc --lvib-hess-jobs --lvib-restart --lvib-odlr --lvib-no-project --lvib-temp --lvib-rotor-cutoff --lvib-imag-cutoff --lvib-freq-scal --ceh --gxtb --gfn --gfn0 --gfn1 --gfn2 --gfnff --gff --mcgfnff --iff --nat --tblite --dipro --ptb --spinpol --vparam -c --chrg --charge -u --uhf --efield --etemp -a --acc --iterations --maxiterations --tm --orca --mopac --driver --oniom --cut --alpb -g --gbsa --gbe --gb --cpcm --pcm --cosmo --tmcosmo --cpcmx --cma --esp --stm --quadrupole --pop --molden --dipole --raman --alpha --wbo --lmo --fod --enso --vip --vea --vipea --vfukui --vomega --color --namespace --json --silent -s --help-values --wrtopo --citation --license --version -v --verbose -V --very-verbose --ceasefiles --strict -h --help --coffee -I --input --copy --nocopy --restart --norestart --define --nocellopt -P --parallel --blas-threads
+        compadd -- --all --methods --periodic runtypes suite levels minimisation scan saddle band irc frequencies hamiltonian electronic external solvation analysis output workflow performance --scc --sp --grad -o --opt --cycles --hess --hess-source --ohess --bhess --o1nh --imagmin --imagmax --md --metadyn --bias-input --gesc --omd --metaopt --path --modef --screen --mdopt --ewin --ljson --lopt --lscan --lts --lirc --lvib --method --lopt-engine --lopt-level --lopt-hessian --lopt-max-steps --lopt-recalc --lopt-hess-step --lopt-sccacc --lopt-hess-jobs --lopt-restart --lopt-hessian-file --lscan-coord --lscan-atoms --lscan-step --lscan-nstep --lscan-coord2 --lscan-atoms2 --lscan-step2 --lscan-nstep2 --lscan-mode --lscan-method --lscan-level --lscan-ndim --lscan-restart --lscan-oneway --lscan-cold-start --lscan-fc --lscan-expo --lscan-max-steps --lscan-hess-step --lscan-sccacc --lscan-hess-jobs --lscan-hessian --lscan-hessian-file --lts-method --lts-trust --lts-trust-max --lts-hlow --lts-max-steps --lts-level --lts-mode-overlap-min --lts-alpha --lts-micro-cycles --lts-target-mode --lts-init-mode --lts-escape-step --lts-delta --lts-dr --lts-rot-max-iter --lts-rot-alpha --lts-rot-frms --lts-ninit --lts-seed --lts-step-max --lts-step0 --lts-translate-max-iter --lts-recalc --lts-no-verify --lts-no-rigid --lts-restart --lts-hessian --lts-hessian-file --lts-hess-step --lts-step --lts-sccacc --lts-hess-jobs --lts-product --lts-images --lts-kmin --lts-kmax --lts-kdecay --lts-no-dynamic-k --lts-climb --lts-climb-switch --lts-no-idpp --lts-no-align --lts-relax-ends --lts-max-displ --lts-frms-avg --lts-frms-max --lts-autoneb-nstart --lts-autoneb-max-paths --lts-autoneb-max-depth --lts-autoneb-restart --lts-string-nnodes --lts-string-grow-tol --lts-string-ds --lts-string-nu2 --lts-string-grow-steps --lts-no-string-spline --lts-string-history --lirc-method --lirc-step --lirc-max-steps --lirc-level --lirc-swap --lirc-oneway --lirc-target-mode --lirc-micro-cycles --lirc-micro-thresh --lirc-euler-n --lirc-loose-cycles --lirc-mbs-tol --lirc-mbs-max-k --lirc-mbs-points --lirc-dwi-n --lirc-e-rise --lirc-erise-steps --lirc-grad-tol --lirc-osc-window --lirc-adaptive --lirc-recalc --lirc-no-endpoint-relax --lirc-endpoint-relax --lirc-rmsd-end --lirc-hessian --lirc-hessian-file --lirc-hess-step --lirc-step-hess --lirc-sccacc --lirc-hess-jobs --lirc-restart --lvib-hessian --lvib-hessian-file --lvib-hess-step --lvib-step --lvib-sccacc --lvib-hess-jobs --lvib-restart --lvib-odlr --lvib-no-project --lvib-temp --lvib-rotor-cutoff --lvib-imag-cutoff --lvib-freq-scal --ceh --gxtb --gfn --gfn0 --gfn1 --gfn2 --gfnff --gff --mcgfnff --iff --nat --tblite --dipro --ptb --spinpol --vparam -c --chrg --charge -u --uhf --efield --etemp -a --acc --iterations --maxiterations --tm --orca --mopac --driver --oniom --cut --alpb -g --gbsa --gbe --gb --cpcm --pcm --cosmo --tmcosmo --cpcmx --cma --esp --stm --quadrupole --pop --molden --dipole --raman --alpha --wbo --lmo --fod --enso --vip --vea --vipea --vfukui --vomega --color --namespace --json --silent -s --help-values --wrtopo --citation --license --version -v --verbose -V --very-verbose --ceasefiles --strict -h --help --coffee -I --input --copy --nocopy --restart --norestart --define --nocellopt -P --parallel --blas-threads
         return
     fi
     if (( CURRENT >= 4 )) && [[ $words[CURRENT-1] == --lts && ( $words[CURRENT-2] == --help || $words[CURRENT-2] == -h ) ]]; then
@@ -26,7 +26,8 @@ _oxtb()
         '-o[minimise with the landscape suite]::values:(crude sloppy loose lax normal tight verytight vtight extreme superloose)'
         '--opt[minimise with the landscape suite]::values:(crude sloppy loose lax normal tight verytight vtight extreme superloose)'
         '--cycles[maximum number of optimisation cycles]::argument:'
-        '--hess[numerical Hessian of the input geometry]'
+        '--hess[Hessian of the input geometry]'
+        '--hess-source[Hessian source\: numerical, analytic or response]:values:(numerical analytic response)'
         '--ohess[suite minimisation then harmonic analysis]::values:(crude sloppy loose lax normal tight verytight vtight extreme superloose)'
         '--bhess[biased numerical Hessian on an ANCopt geometry]::values:(crude sloppy loose lax normal tight verytight vtight extreme superloose)'
         '--o1nh[O1NumHess numerical Hessian (ODLR)]'
@@ -52,7 +53,7 @@ _oxtb()
         '--method[algorithm of the current task (canonical selector)]:values:(auto sd cg lbfgs bfgs diis rfo prfo bprfo dimer neb cineb autoneb string gsm gs hpc lqa eulerpc ancopt rf lancopt l-ancopt fire inertial pbc_lbfgs)'
         '--lopt-engine[minimiser\: sd, cg, lbfgs, bfgs, diis or rfo]:values:(sd cg lbfgs bfgs diis rfo)'
         '--lopt-level[convergence level of the minimisation]:values:(superloose loose normal tight vtight)'
-        '--lopt-hessian[Hessian backend\: numerical, model or file]:values:(numerical model file)'
+        '--lopt-hessian[Hessian backend\: numerical, model or file]:values:(numerical model file analytic response)'
         '--lopt-max-steps[step budget of the minimisation]:argument:'
         '--lopt-recalc[rebuild the exact Hessian every N RFO steps]:argument:'
         '--lopt-hess-step[FD step of the numerical Hessian (bohr)]:argument:'
@@ -81,7 +82,7 @@ _oxtb()
         '--lscan-hess-step[FD step of the scan-point Hessian (bohr)]:argument:'
         '--lscan-sccacc[SCC accuracy of the scan-point Hessian]:argument:'
         '--lscan-hess-jobs[FD Hessian worker processes (default 1)]:argument:'
-        '--lscan-hessian[Hessian backend of the scan points]:values:(numerical model file)'
+        '--lscan-hessian[Hessian backend\: numerical, model, file, analytic or response]:values:(numerical model file analytic response)'
         '--lscan-hessian-file[Hessian file read by --lscan-hessian file]:file:_files'
         '--lts-method[search method\: prfo, bprfo, dimer, neb, ...]:values:(prfo bprfo dimer neb cineb autoneb string gsm)'
         '--lts-trust[initial trust radius (bohr)]:argument:'
@@ -109,7 +110,7 @@ _oxtb()
         '--lts-no-verify[skip the frequency confirmation]'
         '--lts-no-rigid[keep the rigid-body components in the step]'
         '--lts-restart[wavefunction restart policy\: off, pin or warm]:values:(off pin warm)'
-        '--lts-hessian[Hessian backend\: numerical, model or file]:values:(numerical model file)'
+        '--lts-hessian[Hessian backend\: numerical, model, file, analytic or response]:values:(numerical model file analytic response)'
         '--lts-hessian-file[Hessian file read by --lts-hessian file]:file:_files'
         '--lts-hess-step[FD step of the confirmation Hessian (bohr)]:argument:'
         '--lts-step[alias of --lts-hess-step]:argument:'
@@ -164,14 +165,14 @@ _oxtb()
         '--lirc-no-endpoint-relax[do not relax the two endpoints]'
         '--lirc-endpoint-relax[relax the two endpoints (default)]'
         '--lirc-rmsd-end[endpoint-to-minimum RMSD threshold (bohr)]:argument:'
-        '--lirc-hessian[Hessian backend\: numerical, model or file]:values:(numerical model file)'
+        '--lirc-hessian[Hessian backend\: numerical, model, file, analytic or response]:values:(numerical model file analytic response)'
         '--lirc-hessian-file[Hessian file read by --lirc-hessian file]:file:_files'
         '--lirc-hess-step[FD step of the numerical Hessian (bohr)]:argument:'
         '--lirc-step-hess[alias of --lirc-hess-step]:argument:'
         '--lirc-sccacc[SCC accuracy of the Hessian points]:argument:'
         '--lirc-hess-jobs[FD Hessian worker processes (default 1)]:argument:'
         '--lirc-restart[wavefunction restart policy\: off, pin or warm]:values:(off pin warm)'
-        '--lvib-hessian[Hessian backend\: numerical, model or file]:values:(numerical model file)'
+        '--lvib-hessian[Hessian backend\: numerical, model, file, analytic or response]:values:(numerical model file analytic response)'
         '--lvib-hessian-file[Hessian file read by --lvib-hessian file]:file:_files'
         '--lvib-hess-step[FD step of the numerical Hessian (bohr)]:argument:'
         '--lvib-step[alias of --lvib-hess-step]:argument:'

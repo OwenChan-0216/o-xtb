@@ -19,8 +19,14 @@ minimum with an escape walk) and walk to the stationary point:
 | `bprfo` | `prfo` with a restricted (trust-region) step |
 | `dimer` | first derivatives only, needs no Hessian; works directly from a minimum |
 
-`prfo` and `bprfo` build a Hessian (`--lts-hessian`: `numerical`, `model` or
-`file`).  `--lts-target-mode` and `--lts-init-mode` select the mode to follow;
+`prfo` and `bprfo` build a Hessian (`--lts-hessian`: `numerical` (default),
+`model`, `file`, `analytic` or `response`). The dimer is first-derivative-only;
+the source is used only by a method that requests a Hessian. Analytic and
+response require g-xTB 2.0.1, no fixed/frozen atoms, ODLR disabled and one
+Hessian worker. For g-xTB their SCC accuracy defaults to `1e-7`; explicit
+`--lts-sccacc` overrides explicit `--acc`, which overrides that default. These
+Hessian sources do not provide IR intensities. `--lts-target-mode` and
+`--lts-init-mode` select the mode to follow;
 `--lts-escape-step` controls the escape walk that is needed when the start is a
 minimum (set it to `0` to disable).
 

@@ -1360,7 +1360,10 @@ function irc_unused_hessian_step(settings) result(reason)
    character(len=:), allocatable :: reason
 
    reason = ""
-   if (landscape_lowercase(settings%hessian_source) /= 'numerical') then
+   if (landscape_lowercase(settings%hessian_source) == 'analytic') then
+      reason = 'analytic Hessian has no adjustable displacement step'
+   else if (landscape_lowercase(settings%hessian_source) /= 'numerical' .and. &
+         & landscape_lowercase(settings%hessian_source) /= 'response') then
       reason = "the Hessian source '"//trim(settings%hessian_source)//&
          & "' has no finite differences"
    end if

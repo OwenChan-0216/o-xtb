@@ -142,7 +142,7 @@ subroutine help(iunit, topic, status, values_only, detail_topic)
    end type help_option
 
    !> Number of categories and of options of the page
-   integer, parameter :: n_cat = 17, n_opt = 232
+   integer, parameter :: n_cat = 17, n_opt = 233
    !> Legal values of every option with a constrained value set.  One named
    !> array per set, referenced by the `values=` argument of `add`, so a set
    !> lives in exactly one place: `--help <topic>` prints it as a uniform
@@ -171,8 +171,10 @@ subroutine help(iunit, topic, status, values_only, detail_topic)
       "dimer", "neb", "cineb", "autoneb", "string", "gsm", "gs", "hpc", &
       "lqa", "eulerpc", "ancopt", "rf", "lancopt", "l-ancopt", "fire", &
       "inertial", "pbc_lbfgs"]
-   character(len=16), parameter :: v_hessian(3) = [character(len=16) :: &
-      "numerical", "model", "file"]
+   character(len=16), parameter :: v_hessian(5) = [character(len=16) :: &
+      "numerical", "model", "file", "analytic", "response"]
+   character(len=16), parameter :: v_hesssource(3) = [character(len=16) :: &
+      "numerical", "analytic", "response"]
    character(len=16), parameter :: v_restart(3) = [character(len=16) :: &
       "off", "pin", "warm"]
    character(len=16), parameter :: v_coord(3) = [character(len=16) :: &
@@ -273,8 +275,20 @@ subroutine help(iunit, topic, status, values_only, detail_topic)
       "maximum number of optimisation cycles", &
       [character(len=160) :: "    maximum number of optimization cycles."])
    call add("--hess", "runtypes", &
-      "numerical Hessian of the input geometry", &
-      [character(len=160) :: "    perform a numerical hessian calculation on input geometry"])
+      "Hessian of the input geometry", &
+      [character(len=160) :: "    calculate the Hessian on the input geometry; --hess-source selects numerical", &
+      "    (default), analytic or response for g-xTB 2.0.1; analytic retains local", &
+      "    stencils and response uses the method's response step; neither supports", &
+      "    fixed/frozen atoms, ODLR or more than one Hessian worker; leave --acc unset", &
+      "    for the tight reference default (1e-7)"])
+   call add("--hess-source SOURCE", "runtypes", &
+      "Hessian source: numerical, analytic or response", &
+      [character(len=160) :: &
+      "    Hessian source for native --hess and the final Hessian of --ohess:", &
+      "    numerical (default), analytic or response. Analytic uses local stencils;", &
+      "    response uses the method's response step. Analytic and response require", &
+      "    g-xTB 2.0.1, do not support fixed/frozen atoms, ODLR or more than one Hessian", &
+      "    worker. Reference accuracy defaults to 1e-7 unless --acc is explicit"], values=v_hesssource)
    call add("--ohess [LEVEL]", "runtypes", &
       "suite minimisation then harmonic analysis", &
       [character(len=160) :: &
@@ -286,7 +300,7 @@ subroutine help(iunit, topic, status, values_only, detail_topic)
       [character(len=160) :: &
       "    perform a biased numerical hessian calculation on an ancopt(3) optimized geometry", &
       "", &
-      "    Molecular Hessian runs with more than one atom, no frozen atoms, and no periodicity", &
+      "    Molecular Hessian runs with more than one atom, no fixed/frozen atoms, and no periodicity", &
       "    automatically print compliance constants, relaxed force constants, and bond local-mode", &
       "    frequencies, and write compliance.dat."], values=v_optlevel_native)
    call add("--o1nh", "runtypes", &
@@ -438,8 +452,12 @@ subroutine help(iunit, topic, status, values_only, detail_topic)
       [character(len=160) :: &
       "    Hessian backend of the landscape suite (minimisation and Hessian", &
       "    based steps), one of numerical (default, central differences of the", &
-      "    electronic gradient), model (Lindh-D2 model Hessian) or file (read the", &
-      "    Hessian written by an earlier run, named by --lopt-hessian-file)"], &
+      "    electronic gradient), model (Lindh-D2), file (read the earlier-run", &
+      "    Hessian named by --lopt-hessian-file), analytic or response. The last", &
+      "    two require g-xTB 2.0.1, no fixed/frozen atoms, no ODLR and one Hessian", &
+      "    worker; analytic retains local stencils and response uses its response", &
+      "    step. Their SCC accuracy defaults to 1e-7; --lopt-sccacc then explicit", &
+      "    --acc take precedence"], &
       values=v_hessian)
    call add("--lopt-max-steps N", "minimisation", &
       "step budget of the minimisation", &
@@ -592,8 +610,13 @@ subroutine help(iunit, topic, status, values_only, detail_topic)
       "    runs serially with a warning.", &
       "    Ignored by the model and file Hessian sources."])
    call add("--lscan-hessian SOURCE", "scan", &
-      "Hessian backend of the scan points", &
-      [character(len=160) :: "    Hessian backend of the scan points, one of numerical (default), model or file"], &
+      "Hessian backend: numerical, model, file, analytic or response", &
+      [character(len=160) :: &
+      "    Hessian source: numerical (default), model, file, analytic or response.", &
+      "    Analytic and response require g-xTB 2.0.1, no fixed/frozen atoms, no ODLR and", &
+      "    one Hessian worker. Analytic retains local stencils; response uses its", &
+      "    response step. Their SCC accuracy defaults to 1e-7; --lscan-sccacc then", &
+      "    explicit --acc take precedence."], &
       values=v_hessian)
    call add("--lscan-hessian-file NAME", "scan", &
       "Hessian file read by --lscan-hessian file", &
@@ -699,8 +722,13 @@ subroutine help(iunit, topic, status, values_only, detail_topic)
       [character(len=160) :: "    wavefunction restart policy of the engine, off (default), pin or warm"], &
       values=v_restart)
    call add("--lts-hessian SOURCE", "saddle", &
-      "Hessian backend: numerical, model or file", &
-      [character(len=160) :: "    Hessian backend, one of numerical (default), model (Lindh-D2) or file"], &
+      "Hessian backend: numerical, model, file, analytic or response", &
+      [character(len=160) :: &
+      "    Hessian source: numerical (default), model (Lindh-D2), file, analytic", &
+      "    or response. Analytic and response require g-xTB 2.0.1, no fixed/frozen atoms,", &
+      "    no ODLR and one Hessian worker. Analytic retains local stencils; response", &
+      "    uses its response step. Their SCC accuracy defaults to 1e-7;", &
+      "    --lts-sccacc then explicit --acc take precedence"], &
       values=v_hessian)
    call add("--lts-hessian-file NAME", "saddle", &
       "Hessian file read by --lts-hessian file", &
@@ -954,8 +982,13 @@ subroutine help(iunit, topic, status, values_only, detail_topic)
       "    The criterion needs a relaxed endpoint and is skipped (and reported as", &
       "    skipped) with --lirc-no-endpoint-relax"])
    call add("--lirc-hessian SOURCE", "irc", &
-      "Hessian backend: numerical, model or file", &
-      [character(len=160) :: "    Hessian backend, one of numerical (default), model (Lindh-D2) or file"], &
+      "Hessian backend: numerical, model, file, analytic or response", &
+      [character(len=160) :: &
+      "    Hessian source: numerical (default), model (Lindh-D2), file, analytic", &
+      "    or response. Analytic and response require g-xTB 2.0.1, no fixed/frozen atoms,", &
+      "    no ODLR and one Hessian worker. Analytic retains local stencils; response", &
+      "    uses its response step. Their SCC accuracy defaults to 1e-7;", &
+      "    --lirc-sccacc then explicit --acc take precedence"], &
       values=v_hessian)
    call add("--lirc-hessian-file NAME", "irc", &
       "Hessian file read by --lirc-hessian file", &
@@ -994,11 +1027,15 @@ subroutine help(iunit, topic, status, values_only, detail_topic)
       [character(len=160) :: "    wavefunction restart policy of the engine, off (default), pin or warm"], &
       values=v_restart)
    call add("--lvib-hessian SOURCE", "frequencies", &
-      "Hessian backend: numerical, model or file", &
+      "Hessian backend: numerical, model, file, analytic or response", &
       [character(len=160) :: &
       "    Hessian backend of the frequency task, one of numerical (default, central", &
       "    differences of the electronic gradient), model (Lindh-D2) or file (read the", &
-      "    Hessian of an earlier run)"], values=v_hessian)
+      "    Hessian of an earlier run), analytic or response. The last two require", &
+      "    g-xTB 2.0.1, no fixed/frozen atoms, no ODLR and one Hessian worker; analytic", &
+      "    retains local stencils and response uses its response step. Their SCC", &
+      "    accuracy: --lvib-sccacc overrides --acc (default 1e-7). Raman is not", &
+      "    available; the suite's vibrational intensity columns remain placeholders"], values=v_hessian)
    call add("--lvib-hessian-file NAME", "frequencies", &
       "Hessian file read by --lvib-hessian file", &
       [character(len=160) :: "    file read by --lvib-hessian file (TURBOMOLE Hessian layout)"])
@@ -1073,7 +1110,8 @@ subroutine help(iunit, topic, status, values_only, detail_topic)
       "    Isolated molecules (H through Lr); default --etemp 0 K and automatic", &
       "    spin parity. Select this instead of --gfn. Use --ljson, not --json.", &
       "    Use --uhf for unpaired electrons. Each SCF starts cold (restart off).", &
-      "    Hessians use gradient differences; no IR or Raman intensities.", &
+      "    Numerical Hessians by default; see --hess-source for analytic and response.", &
+      "    Only native --hess with those two sources supplies IR. No Raman.", &
       "    No xtbrestart, solvation, other Hamiltonians or property requests.", &
       "    Check for SCF root changes. Only $fix atoms: and $scc maxiterations=", &
       "    are supported in a separate --input file; .xtbrc is not applied."])

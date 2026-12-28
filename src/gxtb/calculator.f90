@@ -9,16 +9,21 @@ module xtb_gxtb_calculator
    use xtb_type_restart, only : TRestart
    use xtb_type_data, only : scc_results
    use xtb_fixparam, only : fixset
-   use xtb_gxtb_scf, only : scf_options,scf_result
+   use xtb_gxtb_scf, only : scf_options,scf_result,run_gxtb_scf
+   use xtb_gxtb_analytic_hessian, only : analytic_hessian_result,run_gxtb_analytic_hessian
+   use xtb_gxtb_response_hessian, only : response_hessian_result,run_gxtb_response_hessian
    use xtb_gxtb_gradient, only : run_gxtb_gradient
    implicit none
    private
-   public :: TGxTBCalculator,newGxTBCalculator, accepts_host_restart
+   public :: TGxTBCalculator,newGxTBCalculator, accepts_host_restart,gxtb_curvature
 
    !> Cold-only calculator. No wavefunction or geometry cache across calls.
    type, extends(TCalculator) :: TGxTBCalculator
       type(scf_options) :: options
       integer :: iterations=0, spin=0
+      !> Native Hessian selection. Landscape requests carry their own source.
+      character(9) :: hessian_source='numerical'
+      real(wp) :: reference_accuracy=1.e-7_wp
    contains
       procedure :: singlepoint
       procedure :: hessian => cold_hessian
@@ -117,7 +122,63 @@ logical function accepts_host_restart(calc)
    end select
 end function
 
-!> Native numerical Hessian (Eh/bohr**2). The default TCalculator driver
+!> Common native and PES boundary: one cold reference at the requested
+!> accuracy and temperature. Return symmetric unprojected curvature in
+!> Eh/bohr**2 and optional dipole derivatives in e, never a fallback.
+subroutine gxtb_curvature(env,calc,mol,source,step,accuracy,hess,dipgrad)
+   type(TEnvironment), intent(inout) :: env
+   class(TCalculator), intent(in) :: calc
+   type(TMolecule), intent(in) :: mol
+   character(*), intent(in) :: source
+   real(wp), intent(in) :: step,accuracy
+   real(wp), intent(out) :: hess(:,:)
+   real(wp), optional, intent(out) :: dipgrad(:,:)
+   type(scf_options) :: opts
+   type(scf_result) :: ref
+   type(analytic_hessian_result) :: analytic
+   type(response_hessian_result) :: response
+   real(wp) :: asymmetry
+   integer :: n
+   logical :: failed
+   n=3*mol%n
+   select type(calc)
+   type is(TGxTBCalculator)
+      opts=calc%options
+   class default
+      call env%error('Hessian source '//trim(source)//' requires --gxtb','gxtb_curvature'); return
+   end select
+   if (source/='analytic'.and.source/='response') then
+      call env%error('Unknown g-xTB curvature source','gxtb_curvature'); return
+   end if
+   if (calc%lSolv.or.allocated(calc%solvation).or.mol%npbc/=0.or.fixset%n/=0.or.any(shape(hess)/=[n,n])) then
+      call env%error('Expected an unconstrained molecular g-xTB Hessian','gxtb_curvature'); return
+   end if
+   if (present(dipgrad)) then
+      if (any(shape(dipgrad)/=[3,n])) then
+         call env%error('Invalid dipole derivative dimensions','gxtb_curvature'); return
+      end if
+   end if
+   opts%accuracy=accuracy; opts%uhf=mol%uhf
+   call run_gxtb_scf(env,mol%at,mol%xyz,mol%chrg,opts,ref)
+   call env%check(failed); if (failed) return
+   if (source=='analytic') then
+      call run_gxtb_analytic_hessian(env,ref,analytic)
+      call env%check(failed); if (failed) return
+      asymmetry=analytic%asymmetry
+      hess=0.5_wp*(analytic%hessian+transpose(analytic%hessian))
+      if (present(dipgrad)) dipgrad=analytic%dipole_derivatives
+   else
+      call run_gxtb_response_hessian(env,ref,step,response)
+      call env%check(failed); if (failed) return
+      asymmetry=response%asymmetry
+      hess=0.5_wp*(response%hessian+transpose(response%hessian))
+      if (present(dipgrad)) dipgrad=response%dipole_derivatives
+   end if
+   write(env%unit,'(1x,a,a,a,es12.4,a,es12.4,a)') 'g-xTB Hessian: ',trim(source), &
+      & '; reference accuracy ',accuracy,'; raw asymmetry ',asymmetry,' Eh/bohr^2'
+end subroutine
+
+!> Native Hessian (Eh/bohr**2). The default TCalculator driver
 !> requires restarts and cannot stop on failed displaced SCFs. Keep this
 !> path independent of the landscape provider and never mutate mol0 or chk0.
 subroutine cold_hessian(self,env,mol0,chk0,list,step,hess,dipgrad,polgrad,odlr,final_err)
@@ -149,6 +210,13 @@ subroutine cold_hessian(self,env,mol0,chk0,list,step,hess,dipgrad,polgrad,odlr,f
    end if
    if (step<=0.0_wp) then
       call env%error('Invalid g-xTB Hessian step','cold_hessian')
+      return
+   end if
+   if (self%hessian_source/='numerical') then
+      if (size(list)/=mol0%n) then
+         call env%error('Frozen atoms require a numerical g-xTB Hessian','cold_hessian'); return
+      end if
+      call gxtb_curvature(env,self,mol0,self%hessian_source,step,self%accuracy,hess,dipgrad)
       return
    end if
    call mol%copy(mol0)

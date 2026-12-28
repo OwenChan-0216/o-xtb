@@ -35,10 +35,15 @@ engine, and the step budget.  The step budget is three steps per atom at level
 
 The Hessian backend is chosen with `--lopt-hessian`: `numerical` (the default,
 central differences of the electronic gradient), `model` (the Lindh-D2 model
-Hessian) or `file` (read a TURBOMOLE-layout Hessian written by an earlier run,
-named by `--lopt-hessian-file`).  Only the `rfo` engine requests a Hessian, so
-`--lopt-hess-step` and `--lopt-sccacc` are ignored for the other engines and
-the run says so.
+Hessian), `file` (read a TURBOMOLE-layout Hessian named by
+`--lopt-hessian-file`), `analytic` or `response`. Only `rfo` requests a Hessian;
+other engines do not consume the selected source. The analytic and response
+sources require g-xTB 2.0.1, no fixed/frozen atoms, ODLR disabled and one
+Hessian worker. They compute the Hessian only; do not interpret any zero
+intensity output as a computed IR/Raman result. For g-xTB their SCC accuracy
+defaults to `1e-7`; explicit `--lopt-sccacc` overrides explicit `--acc`, which
+overrides that default. Numerical-provider controls `--lopt-hess-step` and
+`--lopt-sccacc` are irrelevant when the chosen source is `model` or `file`.
 
 ## Output
 

@@ -111,30 +111,31 @@ The suite refuses xcontrol `$opt` because it would otherwise be an ignored knob;
 
 #### Hessian source and projection are part of the route
 
-Since 0.7.3 the two routes share a Hessian request (`src/hessian_request.f90`)
-with the source, effective displacement in bohr, SCF accuracy, fixed and frozen
-atom masks, restart policy and consumer projection. This does not replace the
-calculator or turn a model Hessian into a numerical one. In particular, the
-g-xTB backend uses analytic gradients and **numerical** second derivatives.
+Native `--hess` accepts `--hess-source numerical|analytic|response`; numerical
+remains the default. Analytic and response require g-xTB 2.0.1, no
+fixed/frozen atoms, ODLR disabled and one Hessian worker. These native routes
+include dipole IR intensities; Raman is unsupported. Their SCC accuracy
+defaults to `1e-7`, overridden by explicit `--acc`. Suite `--ohess` also accepts
+`--hess-source`, but retains suite zero-placeholder IR/Raman intensity output.
 
-The native `--hess` path has no `--l*-hessian` provider selector: it calculates its
-numerical Hessian through the native calculator route. The suite's default
-`hessian_source` is `numerical` (including `--lvib` and the frequency half of
-suite `--ohess`). Suite tasks that request a Hessian can instead select
-`numerical`, `model`, or `file` with their task-specific `--l*-hessian`
-option. `model` is the existing Lindh-D2 model Hessian, not a numerical
-calculation; `file` reads the named TURBOMOLE-format Hessian and errors if the
-file is missing, malformed, or not supplied. `--l*-hessian-file` is only
-consumed with source `file`; naming it with another source does not make that
-source read the file (the CLI reports the unused combination).
+The suite Hessian source defaults to `numerical` (including `--lvib` and the
+frequency half of suite `--ohess`). Suite tasks that consume a Hessian expose
+`numerical`, `model`, `file`, `analytic` and `response` through their
+`--l*-hessian` option. `model` is the Lindh-D2 model; `file` reads a named
+TURBOMOLE-format Hessian. A source is only used when the selected algorithm
+requests a Hessian: for example, `--lopt` uses it only with RFO, and dimer is
+first-derivative-only. `--l*-hessian-file` is consumed only with source `file`.
 
-For the suite numerical provider, the default central-difference displacement
-is 0.005 bohr and the displaced-point SCC accuracy is 0.3. It forms gradient
-differences for the Cartesian columns (6N displaced single-point evaluations),
-then symmetrizes the matrix. These flags tune that suite provider; they do not
-change native `--hess`. Native `--hess` and suite `--lvib` can therefore differ
-even at the same geometry: they have separate Hessian/projection implementations,
-and their frequencies are not a byte-for-byte compatibility promise.
+Analytic and response suite sources require g-xTB 2.0.1, no fixed/frozen atoms,
+ODLR disabled and one Hessian worker. Their SCC accuracy default is `1e-7`,
+with explicit task-specific `--l*-sccacc` taking precedence over explicit
+`--acc`. Suite `--lvib` and suite `--ohess` retain zero IR/Raman intensity
+placeholders even when these sources are selected; they are not computed
+intensities. For the suite numerical provider, central differences use a 0.005
+bohr default displacement and 0.3 displaced-point SCC accuracy, form gradient
+differences for Cartesian columns (6N displaced single-point evaluations), and
+symmetrize the matrix. Native and suite Hessian/projection implementations are
+distinct, so results need not be byte-for-byte identical.
 
 The two `hessian` files are **not raw finite differences**. For a nonlinear
 molecule without constraints, both paths normally project translations and
