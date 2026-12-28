@@ -14,7 +14,7 @@ module xtb_gxtb_h0
       & pg_h0_shpoly2,pg_h0_kshell,h0_dip_scale,acp_n,acp_l,acp_exp,acp_level
    implicit none
    private
-   public :: one_electron,one_electron_tangent,h0_response
+   public :: one_electron,one_electron_tangent,h0_response,h0_mixed
    !> Geometry derivatives of Tr(P H0), in Eh/bohr and Eh per CN or
    !> effective charge; aniso is the dipole potential in Eh/bohr.
    type :: h0_response
@@ -116,7 +116,7 @@ subroutine one_electron(env,z,xyz,cn,b,ints,h,p,dip,response)
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),cn(:)
    type(gxtb_basis), intent(in) :: b
-   type(gxtb_moments), intent(in) :: ints
+   type(gxtb_moments), optional, intent(in) :: ints
    real(wp), allocatable, intent(out) :: h(:,:,:)
    type(gxtb_cgto) :: proj
    real(wp) :: block(10,7,7),aniso(3,b%nat),se(b%nsh),v(3),r,k(3),x,pa,pb,ks,alpha
@@ -126,15 +126,21 @@ subroutine one_electron(env,z,xyz,cn,b,ints,h,p,dip,response)
    integer :: a,c,i,j,l,m,u,w,ni,nj,t,np
    logical :: failed
    if (size(z)/=b%nat.or.any(z<1).or.any(z>size(acp_n)).or.any(shape(xyz)/=[3,b%nat]) &
-      & .or.size(cn)/=b%nat.or..not.allocated(ints%dipole)) then
+      & .or.size(cn)/=b%nat) then
       call env%error('Invalid H0 geometry','one_electron')
       return
    end if
    allocate(h(b%nao,b%nao,3),sp(b%nao,7))
    h=0.0_wp
    aniso=0.0_wp
+   if (present(ints)) then
+      if (.not.allocated(ints%dipole)) then
+         call env%error('Missing H0 moment integrals','one_electron')
+         return
+      end if
+   end if
    if (present(response)) then
-      if (.not.present(p).or..not.present(dip)) then
+      if (.not.present(p).or..not.present(dip).or..not.present(ints)) then
          call env%error('Missing H0 gradient inputs','one_electron')
          return
       end if
@@ -272,14 +278,16 @@ subroutine one_electron(env,z,xyz,cn,b,ints,h,p,dip,response)
       end do
    end do
    if (present(response)) response%aniso=aniso
-   do u=1,b%nao
-      a=b%shell_atom(b%ao_shell(u))
-      do w=1,u
-         c=b%shell_atom(b%ao_shell(w))
-         h(u,w,2)=-0.5_wp*(dot_product(aniso(:,a),ints%dipole(u,w,:))+dot_product(aniso(:,c),ints%dipole(w,u,:)))
-         h(w,u,:)=h(u,w,:)
+   if (present(ints)) then
+      do u=1,b%nao
+         a=b%shell_atom(b%ao_shell(u))
+         do w=1,u
+            c=b%shell_atom(b%ao_shell(w))
+            h(u,w,2)=-0.5_wp*(dot_product(aniso(:,a),ints%dipole(u,w,:))+dot_product(aniso(:,c),ints%dipole(w,u,:)))
+            h(w,u,:)=h(u,w,:)
+         end do
       end do
-   end do
+   end if
 end subroutine
 
 !> Directional derivative of all three one-electron slots (Eh/bohr along dx).
@@ -287,25 +295,28 @@ end subroutine
 !> SCF-basis moment direction, including its moving-origin contribution. The
 !> local-block and low-rank ACP derivative organization follows axtb
 !> 296b286, crates/gxtb/src/tangent.rs (Froitzheim et al., 2025).
-subroutine one_electron_tangent(env,z,xyz,cn,b,ints,dx,dcn,dqs,dqh,dints,dh)
+subroutine one_electron_tangent(env,z,xyz,cn,b,ints,dx,dcn,dqs,dqh,dints,dh,include_dipole)
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),cn(:),dx(:,:),dcn(:),dqs(:),dqh(:)
    type(gxtb_basis), intent(in) :: b
    type(gxtb_moments), intent(in) :: ints,dints
    real(wp), intent(out) :: dh(:,:,:)
+   logical, optional, intent(in) :: include_dipole
    type(gxtb_cgto) :: proj
    real(wp) :: block(10,7,7),dr(10,7,7,3),di(10,7,7),dj(10,7,7)
    real(wp) :: aniso(3,b%nat),daniso(3,b%nat),v(3),dv(3),r,drad,fac,dfac
    real(wp) :: k(3),pa,pb,dpa,dpb,ks,alpha,raw(7,7),draw(7,7),se(b%nsh),dse(b%nsh)
    real(wp) :: sp(b%nao,7),dsp(b%nao,7),weight
    integer :: a,c,i,j,l,m,u,w,ni,nj,t,np,axis
-   logical :: failed
+   logical :: failed, do_dipole
+   do_dipole=.true.
+   if (present(include_dipole)) do_dipole=include_dipole
    dh=0.0_wp
    if (size(z)/=b%nat.or.any(shape(xyz)/=[3,b%nat]).or.any(shape(dx)/=[3,b%nat]) &
       & .or.size(cn)/=b%nat.or.size(dcn)/=b%nat.or.size(dqs)/=b%nat.or.size(dqh)/=b%nat &
-      & .or.any(shape(dh)/=[b%nao,b%nao,3]).or..not.allocated(ints%dipole) &
-      & .or..not.allocated(dints%dipole)) then
+      & .or.any(shape(dh)/=[b%nao,b%nao,3]) &
+      & .or.(do_dipole.and.(.not.allocated(ints%dipole).or..not.allocated(dints%dipole)))) then
       call env%error('Invalid one-electron tangent inputs','one_electron_tangent')
       return
    end if
@@ -327,14 +338,16 @@ subroutine one_electron_tangent(env,z,xyz,cn,b,ints,dx,dcn,dqs,dqh,dints,dh)
             call env%error('Coincident H0 centers','one_electron_tangent'); return
          end if
          drad=dot_product(v,dv)/r
-         fac=0.25_wp*(h0_dip_scale(z(a))+h0_dip_scale(z(c))) &
-            & *(1+erf(1.5_wp*(pair_radius(z(a),z(c))-r)))
-         dfac=-0.75_wp*(h0_dip_scale(z(a))+h0_dip_scale(z(c))) &
-            & *exp(-(1.5_wp*(r-pair_radius(z(a),z(c))))**2)/sqrt(pi)*drad
-         aniso(:,a)=aniso(:,a)+fac*v
-         aniso(:,c)=aniso(:,c)-fac*v
-         daniso(:,a)=daniso(:,a)+fac*dv+dfac*v
-         daniso(:,c)=daniso(:,c)-fac*dv-dfac*v
+         if (do_dipole) then
+            fac=0.25_wp*(h0_dip_scale(z(a))+h0_dip_scale(z(c))) &
+               & *(1+erf(1.5_wp*(pair_radius(z(a),z(c))-r)))
+            dfac=-0.75_wp*(h0_dip_scale(z(a))+h0_dip_scale(z(c))) &
+               & *exp(-(1.5_wp*(r-pair_radius(z(a),z(c))))**2)/sqrt(pi)*drad
+            aniso(:,a)=aniso(:,a)+fac*v
+            aniso(:,c)=aniso(:,c)-fac*v
+            daniso(:,a)=daniso(:,a)+fac*dv+dfac*v
+            daniso(:,c)=daniso(:,c)-fac*dv-dfac*v
+         end if
          if (r>b%cutoff) cycle
          k=0.0_wp
          do t=1,3
@@ -369,17 +382,19 @@ subroutine one_electron_tangent(env,z,xyz,cn,b,ints,dx,dcn,dqs,dqh,dints,dh)
    end do
    ! Dipole anisotropy: differentiate both its pair potential and the supplied
    ! SCF dipole matrices, which already include all integral-basis responses.
-   do u=1,b%nao
-      a=b%shell_atom(b%ao_shell(u))
-      do w=1,u
-         c=b%shell_atom(b%ao_shell(w))
-         dh(u,w,2)=-0.5_wp*(dot_product(daniso(:,a),ints%dipole(u,w,:)) &
-            & +dot_product(aniso(:,a),dints%dipole(u,w,:)) &
-            & +dot_product(daniso(:,c),ints%dipole(w,u,:)) &
-            & +dot_product(aniso(:,c),dints%dipole(w,u,:)))
-         dh(w,u,2)=dh(u,w,2)
+   if (do_dipole) then
+      do u=1,b%nao
+         a=b%shell_atom(b%ao_shell(u))
+         do w=1,u
+            c=b%shell_atom(b%ao_shell(w))
+            dh(u,w,2)=-0.5_wp*(dot_product(daniso(:,a),ints%dipole(u,w,:)) &
+               & +dot_product(aniso(:,a),dints%dipole(u,w,:)) &
+               & +dot_product(daniso(:,c),ints%dipole(w,u,:)) &
+               & +dot_product(aniso(:,c),dints%dipole(w,u,:)))
+            dh(w,u,2)=dh(u,w,2)
+         end do
       end do
-   end do
+   end if
    ! ACP low-rank projector response, including AO-center and SCF charge terms.
    do a=1,b%nat
       do t=1,acp_n(z(a))
@@ -454,4 +469,52 @@ pure subroutine bond_gradient(l,m,n,k,s,p,g)
       end do
    end do
 end subroutine
+!> Mixed directional derivative of Tr(P H0) and Tr(P ACP) in Eh. The
+!> density is fixed; four samples of the first tangent rebuild only the contracted basis
+!> and one-electron matrices, never an SCF state or a displaced geometry model.
+subroutine h0_mixed(env,z,xyz,q,bcn,cn,p,dx,dy,qx,qy,qxy,bx,by,bxy,cx,cy,cxy,e)
+   use xtb_gxtb_basis, only : build_gxtb_basis
+   type(TEnvironment), intent(inout) :: env
+   integer, intent(in) :: z(:)
+   real(wp), intent(in) :: xyz(:,:),q(:),bcn(:),cn(:),p(:,:),dx(:,:),dy(:,:)
+   real(wp), intent(in) :: qx(:),qy(:),qxy(:),bx(:),by(:),bxy(:),cx(:),cy(:),cxy(:)
+   real(wp), intent(out) :: e(2)
+   type(gxtb_basis) :: b
+   type(gxtb_moments) :: no_moments
+   real(wp), allocatable :: dh(:,:,:)
+   real(wp) :: x(4,2),offset(4),weight(4),step,dxq(size(z)),dxb(size(z)),dxc(size(z))
+   integer :: i
+   logical :: failed
+   e=0.0_wp
+   if (size(z)==0.or.any(shape(xyz)/=[3,size(z)]).or.any(shape(dx)/=shape(xyz)) &
+      & .or.any(shape(dy)/=shape(xyz)).or.size(q)/=size(z).or.size(bcn)/=size(z) &
+      & .or.size(cn)/=size(z).or.size(p,1)==0.or.size(p,2)/=size(p,1) &
+      & .or.any([size(qx),size(qy),size(qxy),size(bx),size(by),size(bxy),size(cx),size(cy),size(cxy)]/=size(z))) then
+      call env%error('Invalid mixed H0 inputs','h0_mixed')
+      return
+   end if
+   step=2.0e-4_wp/max(1.0_wp,maxval(abs(dy)))
+   offset=[-2.0_wp,-1.0_wp,1.0_wp,2.0_wp]
+   weight=[1.0_wp,-8.0_wp,8.0_wp,-1.0_wp]
+   do i=1,4
+      call build_gxtb_basis(env,z,q+offset(i)*step*qy,bcn+offset(i)*step*by,b)
+      call env%check(failed)
+      if (failed) return
+      if (size(p,1)/=b%nao) then
+         call env%error('Density does not match H0 basis','h0_mixed'); return
+      end if
+      if (.not.allocated(dh)) allocate(dh(b%nao,b%nao,3))
+      dxq=qx+offset(i)*step*qxy
+      dxb=bx+offset(i)*step*bxy
+      dxc=cx+offset(i)*step*cxy
+      call one_electron_tangent(env,z,xyz+offset(i)*step*dy,cn+offset(i)*step*cy,b, &
+         & no_moments,dx,dxc,b%q_scf%dq*dxq+b%q_scf%dcn*dxb, &
+         & b%q_h0%dq*dxq+b%q_h0%dcn*dxb,no_moments,dh,include_dipole=.false.)
+      call env%check(failed)
+      if (failed) return
+      x(i,1)=sum(p*dh(:,:,1))
+      x(i,2)=sum(p*dh(:,:,3))
+   end do
+   e=matmul(weight,x)/(12.0_wp*step)
+end subroutine h0_mixed
 end module xtb_gxtb_h0

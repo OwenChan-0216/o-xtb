@@ -20,6 +20,7 @@ list(APPEND srcs
   "${dir}/gradient.f90"
   "${dir}/tangent.f90"
   "${dir}/response_hessian.f90"
+  "${dir}/explicit.f90"
   "${dir}/calculator.f90"
 )
 set(srcs ${srcs} PARENT_SCOPE)

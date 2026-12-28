@@ -11,8 +11,100 @@ module xtb_gxtb_exchange
       & fock_cscale,fock_crad,onecx,pg_fock_kq
    implicit none
    private
-   public :: exchange_terms, exchange_kernel, exchange_tangent
+   public :: exchange_terms, exchange_kernel, exchange_tangent, exchange_mixed
 contains
+
+!> Evaluate the mixed second directional derivative of exchange and bond-order
+!> energies. Density matrices are fixed; overlap and shell-charge derivatives
+!> are supplied through second order. Coordinates and derivatives are in bohr.
+subroutine exchange_mixed(z,xyz,b,p,m,s,q,dx,dy,sx,sy,sxy,qx,qy,qxy,e)
+   integer, intent(in) :: z(:)
+   real(wp), intent(in) :: xyz(:,:),p(:,:),m(:,:),s(:,:),q(:),dx(:,:),dy(:,:), &
+      & sx(:,:),sy(:,:),sxy(:,:),qx(:),qy(:),qxy(:)
+   type(gxtb_basis), intent(in) :: b
+   real(wp), intent(out) :: e(2)
+   real(wp), allocatable :: den(:,:),ps(:,:),psx(:,:),psy(:,:),psxy(:,:), &
+      & sps(:,:),spsx(:,:),spsy(:,:),spsxy(:,:)
+   real(wp) :: coeff(2),cx(2),cy(2),cxy(2),rv(3),ux(3),uy(3),dgdr,dbdr
+   real(wp), allocatable :: gx(:,:),bo(:,:),lam(:,:),dg(:,:),db(:,:),gg(:,:),bb(:,:)
+   real(wp) :: r,rx,ry,rxy,ki,kj,dl,dr,k1,k2,k3,k1x,k1y,k1xy, &
+      & k3x,k3y,k3xy,k2x,k2y,k2xy,t1,t1x,t1y,t1xy,t2,t2x,t2y,t2xy, &
+      & t3,t3x,t3y,t3xy,t4,t4x,t4y,t4xy
+   integer :: i,j,a,c,sh_i,sh_j,l,n,ich
+   n=b%nao
+   allocate(den(n,n),ps(n,n),psx(n,n),psy(n,n),psxy(n,n),sps(n,n),spsx(n,n), &
+      & spsy(n,n),spsxy(n,n))
+   e=0.0_wp
+   call exchange_coefficients(z,xyz,b,gx,bo,lam,.true.,dg,db,gg,bb)
+   do ich=1,2
+      if (ich==2.and.all(m==0._wp)) cycle
+      den=p
+      if (ich==2) den=m
+      call mctc_gemm(den,s,ps)
+      call mctc_gemm(den,sx,psx)
+      call mctc_gemm(den,sy,psy)
+      call mctc_gemm(den,sxy,psxy)
+      call mctc_gemm(s,ps,sps)
+      call mctc_gemm(sx,ps,spsx)
+      call mctc_gemm(s,psx,spsx,beta=1.0_wp)
+      call mctc_gemm(sy,ps,spsy)
+      call mctc_gemm(s,psy,spsy,beta=1.0_wp)
+      call mctc_gemm(sxy,ps,spsxy)
+      call mctc_gemm(sx,psy,spsxy,beta=1.0_wp)
+      call mctc_gemm(sy,psx,spsxy,beta=1.0_wp)
+      call mctc_gemm(s,psxy,spsxy,beta=1.0_wp)
+      do j=1,n
+         sh_j=b%ao_shell(j); c=b%shell_atom(sh_j)
+         kj=pg_fock_kq(b%scf(sh_j)%l+1)
+         do i=1,n
+            sh_i=b%ao_shell(i); a=b%shell_atom(sh_i)
+            l=b%scf(sh_i)%l; ki=pg_fock_kq(l+1)
+            rv=xyz(:,a)-xyz(:,c)
+            r=norm2(rv)
+            rx=0.0_wp; ry=0.0_wp; rxy=0.0_wp
+            if (a/=c) then
+               ux=dx(:,a)-dx(:,c); uy=dy(:,a)-dy(:,c)
+               rx=dot_product(rv,ux)/r
+               ry=dot_product(rv,uy)/r
+               rxy=(dot_product(ux,uy)-rx*ry)/r
+            end if
+            coeff=[gx(sh_i,sh_j),bo(a,c)]
+            dgdr=dg(sh_i,sh_j); dbdr=db(a,c)
+            cx=[dgdr,dbdr]*rx; cy=[dgdr,dbdr]*ry
+            cxy=[dgdr,dbdr]*rxy+[gg(sh_i,sh_j),bb(a,c)]*rx*ry
+            dl=-lam(sh_i,sh_j)/16; dr=0._wp
+            if (sh_i==sh_j.and.l>0) dr=lam(sh_i,sh_j)/(8*(2*l+1))
+            k1=coeff(1)+dr*(1-ki*q(sh_i))
+            k3=dl*(1-0.5_wp*(ki*q(sh_i)+kj*q(sh_j)))
+            k1x=cx(1)-dr*ki*qx(sh_i)
+            k1y=cy(1)-dr*ki*qy(sh_i)
+            k1xy=cxy(1)-dr*ki*qxy(sh_i)
+            k3x=-0.5_wp*dl*(ki*qx(sh_i)+kj*qx(sh_j))
+            k3y=-0.5_wp*dl*(ki*qy(sh_i)+kj*qy(sh_j))
+            k3xy=-0.5_wp*dl*(ki*qxy(sh_i)+kj*qxy(sh_j))
+            k2=k1+k3; k2x=k1x+k3x; k2y=k1y+k3y; k2xy=k1xy+k3xy
+            t1=ps(i,j)*ps(j,i)
+            t1x=psx(i,j)*ps(j,i)+ps(i,j)*psx(j,i)
+            t1y=psy(i,j)*ps(j,i)+ps(i,j)*psy(j,i)
+            t1xy=psxy(i,j)*ps(j,i)+psx(i,j)*psy(j,i)+psy(i,j)*psx(j,i)+ps(i,j)*psxy(j,i)
+            t2=den(i,j)*sps(i,j)
+            t2x=den(i,j)*spsx(i,j); t2y=den(i,j)*spsy(i,j); t2xy=den(i,j)*spsxy(i,j)
+            t3=ps(i,j)**2
+            t3x=2*ps(i,j)*psx(i,j); t3y=2*ps(i,j)*psy(i,j)
+            t3xy=2*(psx(i,j)*psy(i,j)+ps(i,j)*psxy(i,j))
+            t4=den(i,i)*sps(j,j)+ps(i,i)*ps(j,j)
+            t4x=den(i,i)*spsx(j,j)+psx(i,i)*ps(j,j)+ps(i,i)*psx(j,j)
+            t4y=den(i,i)*spsy(j,j)+psy(i,i)*ps(j,j)+ps(i,i)*psy(j,j)
+            t4xy=den(i,i)*spsxy(j,j)+psxy(i,i)*ps(j,j)+psx(i,i)*psy(j,j)+ &
+               & psy(i,i)*psx(j,j)+ps(i,i)*psxy(j,j)
+            e(1)=e(1)+k1xy*t1+k1x*t1y+k1y*t1x+k1*t1xy+ &
+               & k2xy*t2+k2x*t2y+k2y*t2x+k2*t2xy+ &
+               & k3xy*(t3+t4)+k3x*(t3y+t4y)+k3y*(t3x+t4x)+k3*(t3xy+t4xy)
+            e(2)=e(2)+0.5_wp*(cxy(2)*t1+cx(2)*t1y+cy(2)*t1x+coeff(2)*t1xy)
+         end do
+      end do
+   end do
+end subroutine exchange_mixed
 
 !> Evaluate exchange and bond order in Eh, given Mulliken shell charges from
 !> total density p. fp and fm are derivatives with respect to p and spin
@@ -51,7 +143,8 @@ subroutine exchange_terms(z,xyz,b,s,q,p,m,e,fp,fm,vsh,ds,grad)
 end subroutine
 
 !> Common shell and atom couplings for the Fock build and its linearization.
-subroutine exchange_coefficients(z,xyz,b,gx,bo,lam,with_grad,dg,db)
+subroutine exchange_coefficients(z,xyz,b,gx,bo,lam,with_grad,dg,db,gg,bb)
+   real(wp), allocatable, optional, intent(out) :: gg(:,:),bb(:,:)
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:)
    type(gxtb_basis), intent(in) :: b
@@ -64,6 +157,8 @@ subroutine exchange_coefficients(z,xyz,b,gx,bo,lam,with_grad,dg,db)
    allocate(gx(b%nsh,b%nsh),bo(b%nat,b%nat),lam(b%nsh,b%nsh),u(b%nsh),xi(b%nsh))
    if (present(dg)) allocate(dg(b%nsh,b%nsh),source=0.0_wp)
    if (present(db)) allocate(db(b%nat,b%nat),source=0.0_wp)
+   if (present(gg)) allocate(gg(b%nsh,b%nsh),source=0._wp)
+   if (present(bb)) allocate(bb(b%nat,b%nat),source=0._wp)
    lam=0.0_wp
    bo=0.0_wp
    do i=1,b%nsh
@@ -89,6 +184,10 @@ subroutine exchange_coefficients(z,xyz,b,gx,bo,lam,with_grad,dg,db)
             if (with_grad) then
                db(a,c)=-0.5_wp*(fock_cscale(z(a))+fock_cscale(z(c)))*exp(-((rc-r)/rv)**2)/(sqrt(acos(-1.0_wp))*rv)
                db(c,a)=db(a,c)
+               if (present(bb)) then
+                  bb(a,c)=2*(rc-r)*db(a,c)/rv**2
+                  bb(c,a)=bb(a,c)
+               end if
             end if
          end if
          g=max(xi(i),xi(j))
@@ -102,6 +201,12 @@ subroutine exchange_coefficients(z,xyz,b,gx,bo,lam,with_grad,dg,db)
             num=0.34_wp*exp(-(0.2_wp*r)**2)/sqrt(acos(-1.0_wp))
             dg(i,j)=(-0.125_wp*num-gx(i,j)*(1-kap*damp))/den
             dg(j,i)=dg(i,j)
+            if (present(gg)) then
+               ! Differentiate den*gx twice; num is the first derivative
+               ! of the undamped erf numerator before the -1/8 factor.
+               gg(i,j)=(0.01_wp*r*num-2*dg(i,j)*(1-kap*damp)-gx(i,j)*kap**2*damp)/den
+               gg(j,i)=gg(i,j)
+            end if
          end if
       end do
    end do

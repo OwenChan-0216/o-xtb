@@ -5,11 +5,11 @@ module xtb_gxtb_matrices
    use ieee_arithmetic, only : ieee_is_finite
    use xtb_mctc_accuracy, only : wp
    use xtb_type_environment, only : TEnvironment
-   use xtb_gxtb_basis, only : gxtb_basis
+   use xtb_gxtb_basis, only : gxtb_basis, build_gxtb_basis
    use xtb_gxtb_integrals, only : gxtb_shell_pair
    implicit none
    private
-   public :: gxtb_moments, build_gxtb_moments, moments_tangent
+   public :: gxtb_moments, build_gxtb_moments, moments_tangent, moments_mixed
 
    !> SCF overlap (dimensionless), dipoles (bohr) and traceless quadrupoles
    !> (bohr^2, xx xy yy xz yz zz). The first AO determines the moment origin.
@@ -147,6 +147,77 @@ subroutine moments_tangent(env,basis,xyz,dx,dqeff,dints)
    end do
    call average_overlap(dints%s)
 end subroutine moments_tangent
+
+!> Mixed directional derivative of the AO moments with respect to two
+!> geometry/EEQ-basis directions. The four-point stencil differentiates only
+!> the shell-local first tangent; no electronic-structure calculation is used.
+subroutine moments_mixed(env,z,xyz,q,bcn,dx,dy,qx,qy,qxy,bx,by,bxy,out)
+   type(TEnvironment), intent(inout) :: env
+   integer, intent(in) :: z(:)
+   real(wp), intent(in) :: xyz(:,:),q(:),bcn(:),dx(:,:),dy(:,:)
+   real(wp), intent(in) :: qx(:),qy(:),qxy(:),bx(:),by(:),bxy(:)
+   type(gxtb_moments), intent(out) :: out
+   type(gxtb_basis) :: basis
+   type(gxtb_moments) :: tangent
+   integer, parameter :: offset(4)=[-2,-1,1,2]
+   real(wp) :: t,h,dqeff(size(z))
+   integer :: j,stat
+   logical :: failed
+
+   if (size(z)==0 .or. any(shape(xyz)/=[3,size(z)]) .or. any(shape(dx)/=[3,size(z)]) &
+      & .or. any(shape(dy)/=[3,size(z)]) .or. size(q)/=size(z) .or. size(bcn)/=size(z) &
+      & .or. size(qx)/=size(z) .or. size(qy)/=size(z) .or. size(qxy)/=size(z) &
+      & .or. size(bx)/=size(z) .or. size(by)/=size(z) .or. size(bxy)/=size(z)) then
+      call env%error('Invalid mixed moment derivative inputs','moments_mixed')
+      return
+   end if
+   h=2.e-4_wp/max(1._wp,maxval(abs(dy)))
+   call build_gxtb_basis(env,z,q-2.0_wp*h*qy,bcn-2.0_wp*h*by,basis)
+   call env%check(failed)
+   if (failed) return
+   allocate(out%s(basis%nao,basis%nao),out%dipole(basis%nao,basis%nao,3), &
+      & out%quadrupole(basis%nao,basis%nao,6),stat=stat)
+   if (stat/=0) then
+      call env%error('Cannot allocate mixed g-xTB AO moments','moments_mixed')
+      return
+   end if
+   out%s = 0.0_wp
+   out%dipole = 0.0_wp
+   out%quadrupole = 0.0_wp
+   do j=1,4
+      t=offset(j)*h
+      if (j>1) then
+         call build_gxtb_basis(env,z,q+t*qy,bcn+t*by,basis)
+         call env%check(failed)
+         if (failed) return
+      end if
+      dqeff=basis%q_scf%dq*(qx+t*qxy)+basis%q_scf%dcn*(bx+t*bxy)
+      call moments_tangent(env,basis,xyz+t*dy,dx,dqeff,tangent)
+      call env%check(failed)
+      if (failed) return
+      select case(j)
+      case(1)
+         out%s=out%s+tangent%s
+         out%dipole=out%dipole+tangent%dipole
+         out%quadrupole=out%quadrupole+tangent%quadrupole
+      case(2)
+         out%s=out%s-8.0_wp*tangent%s
+         out%dipole=out%dipole-8.0_wp*tangent%dipole
+         out%quadrupole=out%quadrupole-8.0_wp*tangent%quadrupole
+      case(3)
+         out%s=out%s+8.0_wp*tangent%s
+         out%dipole=out%dipole+8.0_wp*tangent%dipole
+         out%quadrupole=out%quadrupole+8.0_wp*tangent%quadrupole
+      case(4)
+         out%s=out%s-tangent%s
+         out%dipole=out%dipole-tangent%dipole
+         out%quadrupole=out%quadrupole-tangent%quadrupole
+      end select
+   end do
+   out%s=out%s/(12.0_wp*h)
+   out%dipole=out%dipole/(12.0_wp*h)
+   out%quadrupole=out%quadrupole/(12.0_wp*h)
+end subroutine moments_mixed
 
 pure subroutine average_overlap(s)
    real(wp), intent(inout) :: s(:,:)

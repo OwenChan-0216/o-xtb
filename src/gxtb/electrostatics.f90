@@ -23,7 +23,7 @@ module xtb_gxtb_electrostatics
    real(wp), parameter :: light=0.012098131381864387_wp,heavy=0.008544252691968662_wp
    real(wp), parameter :: coeff(*)=[0.3405910191_wp,0.1691310614_wp,0.074034339_wp,-0.02_wp]
    real(wp), parameter :: slope(*)=[0.5_wp,1.0_wp,1.0_wp,1.0_wp]
-   public :: electrostatic_gradient, electrostatic_kernel, electrostatic_tangent
+   public :: electrostatic_gradient, electrostatic_kernel, electrostatic_tangent, fixed_moment_mixed
 contains
 
 !> Model-scaled D3 radius in bohr (CODATA 2018, as in the reference program).
@@ -245,7 +245,8 @@ end subroutine
 
 !> Directional geometry derivative of the fixed-density electrostatic Fock matrix.
 !> dx is in bohr and dscale is the already chained directional CN response.
-subroutine electrostatic_tangent(env,z,xyz,scale,b,ints,p,m,dx,dscale,dints,df,qs,qa,dqs,dqa)
+subroutine electrostatic_tangent(env,z,xyz,scale,b,ints,p,m,dx,dscale,dints,df,qs,qa,dqs,dqa,potential)
+   type(moment_state), optional, intent(out) :: potential
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),scale(:,:),p(:,:),m(:,:),dx(:,:),dscale(:,:)
@@ -375,6 +376,12 @@ subroutine electrostatic_tangent(env,z,xyz,scale,b,ints,p,m,dx,dscale,dints,df,q
    do i=1,h
       a=b%shell_atom(i); dvs(i,5:6)=dva(a,:)
    end do
+   if (present(potential)) then
+      potential%vsh=sum(dvs(:,:6),dim=2)
+      potential%spin=dvs(:,7)
+      potential%vd=dvd
+      potential%vq=dvq
+   end if
    do u0=1,l
       ash1=b%ao_shell(u0); ao1=b%shell_atom(ash1)
       do v0=1,u0
@@ -698,5 +705,37 @@ pure subroutine aes_derivative(v,r,rv,qi,qj,di,dj,ai,aj,dv)
    k=0.5_wp*coeff*(1+erf(slope*(r-rv)))/r**powers
    dk=coeff*slope*exp(-(slope*(r-rv))**2)/sqrt(pi)/r**powers-k*powers/r
    dv=matmul(d,k)+v*dot_product(e,dk)/r
+end subroutine
+!> Local electrostatic curvature at fixed Mulliken variables (Eh for bohr
+!> directions). Four-point derivative of explicit pair forces, as in axtb
+!> 296b286 analytic.rs. Scale derivatives are independent inputs: the last
+!> term differentiates the scale Jacobian, not the Mulliken variables.
+subroutine fixed_moment_mixed(env,z,xyz,b,st,scale,dx,dy,sx,sy,sxy,value)
+   type(TEnvironment), intent(inout) :: env
+   integer, intent(in) :: z(:)
+   type(gxtb_basis), intent(in) :: b
+   type(moment_state), intent(in) :: st
+   real(wp), intent(in) :: xyz(:,:),scale(:,:),dx(:,:),dy(:,:),sx(:,:),sy(:,:),sxy(:,:)
+   real(wp), intent(out) :: value
+   real(wp), parameter :: offsets(4)=[-2._wp,-1._wp,1._wp,2._wp]
+   real(wp) :: h,t,pos(3,b%nat),sc(b%nat,4),grad(3,b%nat),wc(b%nat),sample(4)
+   real(wp) :: va(b%nat,2),vd(3,b%nat),vq(6,b%nat),e(7)
+   type(moment_state) :: local
+   integer :: i
+   logical :: failed
+   h=2.e-4_wp/max(1._wp,maxval(abs(dy)))
+   local=st
+   do i=1,4
+      t=h*offsets(i); pos=xyz+t*dy; sc=scale+t*sy
+      deallocate(local%dscale)
+      e=0._wp
+      call atomic_pairs(env,z,pos,sc,st%qa,st%dip,st%quad,e,va,vd,vq,local)
+      call env%check(failed)
+      if (failed) return
+      grad=0._wp; wc=0._wp
+      call electrostatic_gradient(z,pos,sc,sx+t*sxy,b,local,grad,wc)
+      sample(i)=sum(grad*dx)+sum(wc)
+   end do
+   value=(8*(sample(3)-sample(2))-(sample(4)-sample(1)))/(12*h)
 end subroutine
 end module xtb_gxtb_electrostatics

@@ -15,7 +15,7 @@ module xtb_gxtb_geometry
       & increment, rep_alpha, rep_cn, ipea_cn, hubbard_cn, aes_dip_scale
    implicit none
    private
-   public :: gxtb_geometry, prepare_gxtb_geometry, geometry_gradient, geometry_tangent, solve_gxtb_charges
+   public :: gxtb_geometry, prepare_gxtb_geometry, geometry_gradient, geometry_tangent, geometry_mixed, solve_gxtb_charges
    real(wp), parameter :: rootpi=sqrt(pi), self=sqrt(2.0_wp/pi)
 
    !> Fixed-geometry EEQ-BC solution. CNs are dimensionless, q and qloc in e,
@@ -29,22 +29,26 @@ module xtb_gxtb_geometry
    end type
 contains
 
-pure subroutine count_pair(a,b,r,c,dc)
+pure subroutine count_pair(a,b,r,c,dc,d2c)
+   real(wp), optional, intent(out) :: d2c(3)
    integer, intent(in) :: a,b
    real(wp), intent(in) :: r
    real(wp), intent(out) :: c(3),dc(3)
    real(wp) :: rc(3),k(3),t(3)
    c=0.0_wp
    dc=0.0_wp
+   if (present(d2c)) d2c=0._wp
    if (r>25.0_wp) return
    rc=[cn_rcov(a)+cn_rcov(b),rcov_basis_cn(a)+rcov_basis_cn(b),eeqbc_cov_radii(a)+eeqbc_cov_radii(b)]
    k=[2.068_wp/rc(1),3.75_wp/rc(2),2.0_wp/rc(3)**0.75_wp]
    t=k*(rc-r)
    c=0.5_wp*(1.0_wp+erf(t))
    dc=-k*exp(-t*t)/rootpi
+   if (present(d2c)) d2c=2*k*t*dc
 end subroutine
 
-pure subroutine capacitance(a,b,r,c,dc)
+pure subroutine capacitance(a,b,r,c,dc,d2c)
+   real(wp), optional, intent(out) :: d2c
    integer, intent(in) :: a,b
    real(wp), intent(in) :: r
    real(wp), intent(out) :: c,dc
@@ -57,6 +61,7 @@ pure subroutine capacitance(a,b,r,c,dc)
    p=sqrt(eeqbc_cap(a)*eeqbc_cap(b))
    c=p*0.5_wp*(1.0_wp+erf(t))
    dc=-p*0.75_wp*exp(-t*t)/(rv*rootpi)
+   if (present(d2c)) d2c=1.5_wp*t*dc/rv
 end subroutine
 
 !> Factor and solve the bordered EEQ-BC system (atomic units), retaining LU
@@ -344,4 +349,93 @@ subroutine geometry_tangent(env,g,dx,dcn,dbcn,dq)
    end if
    dq=sol(:n,1)
 end subroutine geometry_tangent
+
+!> Analytic mixed CN and EEQ-BC charge derivatives, per bohr squared
+!> for Cartesian unit vectors. Last index 1,2,3 denotes x,y,xy.
+subroutine geometry_mixed(env,g,dx,dy,cnxy,bcnxy,qxy)
+   type(TEnvironment), intent(inout) :: env
+   type(gxtb_geometry), intent(in) :: g
+   real(wp), intent(in) :: dx(:,:),dy(:,:)
+   real(wp), intent(out) :: cnxy(:),bcnxy(:),qxy(:)
+   real(wp), allocatable :: cap(:,:,:),da(:,:,:),bc(:,:),ql(:,:),dw(:,:),dh(:,:),chi(:,:),rhs(:,:)
+   real(wp) :: r,dr(3),c(3),dc(3),dcc(3),p,dp,dpp,dd(3),den,sig,ds(3),t,dt(3),a,daij(3),f,k,dk(3)
+   integer :: i,j,n,l,info
+   cnxy=0._wp; bcnxy=0._wp; qxy=0._wp
+   n=size(qxy)
+   if (.not.allocated(g%q).or.n<1.or.size(cnxy)/=n.or.size(bcnxy)/=n.or.any(shape(dx)/=[3,n]).or. &
+      & any(shape(dy)/=[3,n]).or..not.all(ieee_is_finite(dx)).or..not.all(ieee_is_finite(dy))) then
+      call env%error('Invalid mixed geometry inputs','geometry_mixed'); return
+   end if
+   if (size(g%q)/=n.or..not.allocated(g%lu)) then
+      call env%error('Missing or mismatched EEQ solution','geometry_mixed'); return
+   end if
+   allocate(cap(n,n,3),da(n,n,3),bc(n,3),ql(n,3),dw(n,3),dh(n,3),chi(n,3),rhs(n+1,3))
+   cap=0._wp; bc=0._wp; ql=0._wp; rhs=0._wp
+   do i=1,n
+      do j=1,i-1
+         call distance(i,j,r,dr)
+         call count_pair(g%z(i),g%z(j),r,c,dc,dcc)
+         dd=dc*dr(3)+dcc*dr(1)*dr(2)
+         cnxy([i,j])=cnxy([i,j])+dd(1)
+         bcnxy([i,j])=bcnxy([i,j])+dd(2)
+         dd=[dc(3)*dr(:2),dd(3)]
+         bc(i,:)=bc(i,:)+dd; bc(j,:)=bc(j,:)+dd
+         den=(pauling_en(g%z(j))-pauling_en(g%z(i)))/3.98_wp
+         ql(i,:)=ql(i,:)+den*dd; ql(j,:)=ql(j,:)-den*dd
+         call capacitance(g%z(i),g%z(j),r,p,dp,dpp)
+         dd=dp*dr; dd(3)=dd(3)+dpp*dr(1)*dr(2)
+         cap(i,i,:)=cap(i,i,:)+dd; cap(j,j,:)=cap(j,j,:)+dd
+         cap(i,j,:)=-dd; cap(j,i,:)=-dd
+      end do
+   end do
+   do l=1,3
+      chi(:,l)=eeqbc_kcnchi(g%z)*bc(:,l)+eeqbc_kqchi(g%z)*ql(:,l)
+      dw(:,l)=g%dw*bc(:,l)
+      dh(:,l)=-self*dw(:,l)/g%width**2
+   end do
+   dh(:,3)=dh(:,3)+2*self*dw(:,1)*dw(:,2)/g%width**3
+   do i=1,n
+      da(i,i,:)=dh(i,:)*g%cap(i,i)+g%h(i)*cap(i,i,:)
+      da(i,i,3)=da(i,i,3)+dh(i,1)*cap(i,i,2)+dh(i,2)*cap(i,i,1)
+      do j=1,i-1
+         call distance(i,j,r,dr)
+         sig=hypot(g%width(i),g%width(j))
+         ds=(g%width(i)*dw(i,:)+g%width(j)*dw(j,:))/sig
+         ds(3)=ds(3)+(dw(i,1)*dw(i,2)+dw(j,1)*dw(j,2)-ds(1)*ds(2))/sig
+         ! Differentiate sig*t=r and r*k=erf(t) implicitly.
+         t=r/sig; dt=(dr-t*ds)/sig
+         dt(3)=dt(3)-(ds(1)*dt(2)+ds(2)*dt(1))/sig
+         f=2*exp(-t*t)/rootpi; k=erf(t)/r
+         dk=(f*dt-k*dr)/r
+         dk(3)=dk(3)-(2*t*f*dt(1)*dt(2)+dr(1)*dk(2)+dr(2)*dk(1))/r
+         a=g%cap(i,j); daij=a*dk+k*cap(i,j,:)
+         daij(3)=daij(3)+dk(1)*cap(i,j,2)+dk(2)*cap(i,j,1)
+         da(i,j,:)=daij; da(j,i,:)=daij
+      end do
+   end do
+   do l=1,3
+      rhs(:n,l)=matmul(cap(:,:,l),g%x)+matmul(g%cap,chi(:,l))-matmul(da(:,:,l),g%q)
+   end do
+   ! The border is constant. Both first responses share one LU solve.
+   call lapack_getrs('N',n+1,2,g%lu,n+1,g%piv,rhs,n+1,info)
+   if (info/=0) then
+      call env%error('EEQ first response failed','geometry_mixed'); return
+   end if
+   rhs(:n,3)=rhs(:n,3)+matmul(cap(:,:,1),chi(:,2))+matmul(cap(:,:,2),chi(:,1)) &
+      & -matmul(da(:,:,1),rhs(:n,2))-matmul(da(:,:,2),rhs(:n,1))
+   call lapack_getrs('N',n+1,1,g%lu,n+1,g%piv,rhs(:,3:3),n+1,info)
+   if (info/=0.or..not.all(ieee_is_finite(rhs))) then
+      call env%error('EEQ mixed response failed','geometry_mixed'); return
+   end if
+   qxy=rhs(:n,3)
+contains
+   subroutine distance(a,b,r,d)
+      integer, intent(in) :: a,b
+      real(wp), intent(out) :: r,d(3)
+      real(wp) :: v(3),x(3),y(3)
+      v=g%xyz(:,a)-g%xyz(:,b); x=dx(:,a)-dx(:,b); y=dy(:,a)-dy(:,b)
+      r=norm2(v); d(1)=dot_product(v,x)/r; d(2)=dot_product(v,y)/r
+      d(3)=(dot_product(x,y)-d(1)*d(2))/r
+   end subroutine
+end subroutine geometry_mixed
 end module xtb_gxtb_geometry

@@ -275,6 +275,38 @@ independent AO dipole sum. For thermal derivatives it explicitly sets
 scaling: finite differences amplify residual particle-number error. Only
 tightening is supported; the program default remains `sqrt(epsilon(1._wp))`.
 
+## Explicit curvature and electronic cross term (B3b-5)
+
+`xtb_gxtb_explicit::explicit_mixed` evaluates the bilinear derivative of
+`E(R,P) - Tr(W S(R))` at fixed AO densities. Supply two Cartesian directions,
+spin-resolved P and positive W. For unit coordinate directions the eight
+outputs are in Eh/bohr²: electrostatics (including spin and repulsion),
+dipole anisotropy, H0, ACP, exchange, bond order, revD4 including ATM, and
+Pulay. `response_cross` contracts the 16 Fock perturbations and overlap
+from direction x with the spin-resolved `dP,dW` from direction y. It adds
+`Tr(F^x dP^y) - Tr(S^x dW^y)`, not a second copy of the geometry response.
+Neither routine solves an SCF or assembles the full molecular Hessian.
+
+The CN, implicit EEQ-BC, anisotropy and exchange derivatives are analytic.
+The electrostatic potential contraction includes the moment kernel once and
+both geometry–moment cross terms. Four local derivatives still use a
+fourth-order centered stencil at offsets −2, −1, 1, 2 times
+`h = 2e-4 / max(1, maxval(abs(direction)))`:
+
+- `moments_mixed`: SCF shell moments along y, varying centers, EEQ charge
+  and basis CN, including the change of the x tangent.
+- `h0_mixed`: H0 and projector tangents along y, also varying main CN.
+- `fixed_moment_mixed`: explicit pair forces and scale derivatives along y
+  with Mulliken variables fixed.
+- `dispersion_mixed`: dispersion gradient along x at fixed atomic charges.
+
+These stencils require smooth neighborhoods away from screening boundaries.
+They do not difference the complete molecular gradient. The directional API
+prioritizes verification over speed; do not infer full-Hessian scaling from it.
+`gxtb-explicit` tests individual terms against extrapolated energy differences,
+the sum against gradient differences, and the electronic cross term against
+an independent density perturbation.
+
 ## Reproducibility (maintainers only)
 
 From the repository root, after a GNU CMake build in `$build`:

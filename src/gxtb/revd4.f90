@@ -9,7 +9,7 @@ module xtb_gxtb_revd4
    use xtb_gxtb_d4_data, only : refn,r4_over_r2,refsys,ascale,hcount,sscale,secaiw,alphaiw
    implicit none
    private
-   public :: dispersion_terms, dispersion_kernel
+   public :: dispersion_terms, dispersion_kernel, dispersion_mixed
    real(wp), parameter :: freq(*)=[1.e-6_wp,0.05_wp,0.1_wp,0.2_wp,0.3_wp,0.4_wp,0.5_wp,0.6_wp, &
       & 0.7_wp,0.8_wp,0.9_wp,1.0_wp,1.2_wp,1.4_wp,1.6_wp,1.8_wp,2.0_wp,2.5_wp,3.0_wp,4.0_wp,5.0_wp,7.5_wp,10.0_wp]
 contains
@@ -270,5 +270,41 @@ subroutine dispersion_kernel(z,xyz,q,dq,dpot,dx,potential)
          end if
       end do
    end do
+end subroutine
+
+!> Mixed second directional derivative of the total revD4 energy in Eh.
+!> Geometry tangents dx and dy are in bohr per unit; qx, qy and qxy
+!> are charge first and mixed derivatives in e per unit. The fixed-charge
+!> geometry Hessian is evaluated by a local four-point derivative of the
+!> explicit dispersion gradient; charge/geometry cross terms are analytic.
+subroutine dispersion_mixed(z,xyz,q,dx,dy,qx,qy,qxy,e)
+   integer, intent(in) :: z(:)
+   real(wp), intent(in) :: xyz(:,:),q(:),dx(:,:),dy(:,:),qx(:),qy(:),qxy(:)
+   real(wp), intent(out) :: e
+   real(wp) :: step
+   real(wp), allocatable :: gp(:,:),gm(:,:),g2p(:,:),g2m(:,:),pot(:),dpx(:),dpy(:),dpq(:)
+   real(wp), allocatable :: work(:)
+   real(wp) :: energies(2),fd
+   integer :: n
+
+   n=size(z)
+   allocate(gp(3,n),gm(3,n),g2p(3,n),g2m(3,n),pot(n),dpx(n),dpy(n),dpq(n),work(n))
+
+   step=2.e-4_wp/max(1._wp,maxval(abs(dx)))
+   ! Fourth-order centered derivative of the fixed-charge explicit gradient
+   ! along dx, contracted with dy. ATM is included in these gradient calls.
+   call dispersion_terms(z,xyz+2.0_wp*step*dx,q,energies,work,g2p)
+   call dispersion_terms(z,xyz+step*dx,q,energies,work,gp)
+   call dispersion_terms(z,xyz-step*dx,q,energies,work,gm)
+   call dispersion_terms(z,xyz-2.0_wp*step*dx,q,energies,work,g2m)
+   fd=sum(dy*( -g2p+8.0_wp*gp-8.0_wp*gm+g2m ))/(12.0_wp*step)
+
+   ! E_q is the supplied potential. Its directional derivatives provide
+   ! E_xq, E_yq and E_qq without displaced SCF or global-gradient state.
+   work=0.0_wp
+   call dispersion_kernel(z,xyz,q,work,dpx,dx=dx,potential=pot)
+   call dispersion_kernel(z,xyz,q,work,dpy,dx=dy)
+   call dispersion_kernel(z,xyz,q,qy,dpq)
+   e=fd+dot_product(qy,dpx)+dot_product(qx,dpy)+dot_product(qx,dpq)+dot_product(pot,qxy)
 end subroutine
 end module xtb_gxtb_revd4
