@@ -1,0 +1,14 @@
+[
+  {"id":"adduct-gfn2-sp","method":"gfn2","task":"sp","input":"examples/structures/anthracene_maleic_anhydride/product.xyz","args":["--sp"]},
+  {"id":"taxol-gfn2-sp","method":"gfn2","task":"sp","input":"assets/inputs/xyz/taxol.xyz","args":["--sp"]},
+  {"id":"water-gxtb-vib-numerical","method":"gxtb","task":"vib","input":"bench/inputs/water.xyz","args":["--lvib","--lvib-hessian","numerical"]},
+  {"id":"water-gxtb-vib-response","method":"gxtb","task":"vib","input":"bench/inputs/water.xyz","args":["--lvib","--lvib-hessian","response"]},
+  {"id":"water-gxtb-native-analytic","method":"gxtb","task":"hess","input":"bench/inputs/water.xyz","args":["--hess","--hess-source","analytic"]},
+  {"id":"water-gxtb-vib-model","method":"gxtb","task":"vib","input":"bench/inputs/water.xyz","args":["--lvib","--lvib-hessian","model"]},
+  {"id":"water-gxtb-vib-analytic","method":"gxtb","task":"vib","input":"bench/inputs/water.xyz","args":["--lvib","--lvib-hessian","analytic"]},
+  {"id":"water-gfn2-scan","method":"gfn2","task":"scan","input":"bench/inputs/water.xyz","args":["--lscan","--lscan-coord","distance","--lscan-atoms","1,2","--lscan-step","0.05","--lscan-nstep","2"]},
+  {"id":"ammonia-gxtb-prfo","method":"gxtb","task":"ts","input":"bench/inputs/ammonia-prfo.xyz","args":["--lts","--method","prfo","--lts-level","tight"]},
+  {"id":"ammonia-gxtb-cineb","method":"gxtb","task":"ts","input":"bench/inputs/ammonia-reactant.xyz","product":"bench/inputs/ammonia-product.xyz","args":["--lts","--method","cineb","--lts-images","5"]},
+  {"id":"ammonia-gxtb-irc","method":"gxtb","task":"irc","input":"bench/inputs/ammonia-ts.xyz","args":["--lirc","--method","gs","--lirc-level","tight","--lirc-grad-tol","0.0002","--lirc-max-steps","60"]},
+  {"id":"gfn2-analytic-hessian-rejected","method":"gfn2","task":"hess","input":"bench/inputs/water.xyz","args":["--hess","--hess-source","analytic"],"reject":"requires --gxtb"}
+]

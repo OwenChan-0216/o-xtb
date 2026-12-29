@@ -1,5 +1,55 @@
 # `bench/` — wall-clock benchmark of the PES tasks
 
+## Reproducible single- and two-binary runs
+
+Use Python 3.10+ (standard library) from the checkout. Supply trusted local
+executables that support `--ljson` format 2. No build, download or CTest
+registration is involved.
+
+```sh
+python3 bench/tools/benchmark.py --list --suite extended
+python3 bench/tools/benchmark.py --exe ./build/oxtb --suite quick --runs 1 --warmup 0
+python3 bench/tools/benchmark.py --baseline ./old/oxtb --candidate ./build/oxtb \
+  --suite standard --runs 5 --warmup 1 --timeout 180 --output bench/results/trial-01
+python3 bench/tools/test_benchmark.py
+```
+
+Suites are cumulative [manifests](manifests/). `quick` (default) runs five
+methods on water, two open-shell gradients and a short optimization. `standard`
+adds a 33-atom adduct, Taxol, native and Suite vibrations, a scan, ammonia
+PRFO/CI-NEB/IRC and an unsupported Hessian control. `extended` adds larger
+clusters, Taxol variants and periodic quartz including a refusal control.
+See [input provenance](inputs/README.md). Repeat `--only ID` to select a
+subset within a suite. `--output` must not exist; default: `bench/results/<UTC>`.
+
+Each invocation starts in a fresh directory and home, with `--norestart`,
+checkout `XTBPATH` and one OMP/BLAS thread. The wall clock includes process
+startup and calculation I/O, not setup, parsing or reporting. The default is one
+warmup and five measured rounds per role. Order alternates AB/BA within each
+phase. Use a quiet machine and the same CPU affinity. Process startup can
+dominate small cases; these are not kernel times.
+
+- `environment.json`: machine, checkout (not binary provenance), thread controls,
+  executable hashes, version probes, available linkage and exact input hashes.
+- `samples.jsonl`: execution order, argv, phase, time, status and observations.
+  Failed calculations retain console logs under `failures/` when available.
+- `summary.csv`: per-role median and median absolute deviation in ms, excluding
+  warmups. `comparison.json` and `report.md`: checks and **baseline median /
+  candidate median** (>1 means faster). No ratios for a single round, a single
+  executable, refusal controls or cases with failed checks.
+
+A failed warmup, timeout, invalid result, nonconvergence or scientific drift
+returns nonzero. Refusals need an error diagnostic, abnormal exit without a
+signal and no result. The checks compare each ID only against itself, including
+method, charge, spin, counts, energy (absolute 1e-8 Eh) and gradient components
+where available (1e-7 Eh/bohr). Geometry, trajectory and vibration fingerprints
+are deliberately conservative: harmless formatting, roundoff or mode sign
+changes may block a comparison. Matching checks do **not** prove identical SCF
+roots or replace dedicated derivative, mode-subspace and pathway validation.
+There is no pass/fail threshold on timing.
+
+## Specialized benchmarks
+
 `test/` checks numerical results. `bench/tools/bench_landscape.py` measures
 PES task latency. For g-xTB 2.0.1 see the [0.7.6 Hessian comparison](gxtb-hessian-0.7.6.md)
 and `bench/tools/bench_gxtb_hessian.py` for a separate accuracy and timing sweep.

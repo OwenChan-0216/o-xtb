@@ -1,0 +1,10 @@
+[
+  {"id":"taxol-gfnff-sp-scale","method":"gfnff","task":"sp","input":"assets/inputs/xyz/taxol.xyz","args":["--sp"]},
+  {"id":"taxol-gfn0-sp","method":"gfn0","task":"sp","input":"assets/inputs/xyz/taxol.xyz","args":["--sp"]},
+  {"id":"taxol-gfn1-sp","method":"gfn1","task":"sp","input":"assets/inputs/xyz/taxol.xyz","args":["--sp"]},
+  {"id":"water-grid-192-gfnff","method":"gfnff","task":"sp","input":"bench/inputs/water.xyz","grid":4,"args":["--sp"]},
+  {"id":"water-grid-648-gfnff","method":"gfnff","task":"sp","input":"bench/inputs/water.xyz","grid":6,"args":["--sp"]},
+  {"id":"quartz-gfn0-pbc-sp","method":"gfn0","task":"sp","input":"assets/inputs/coord/quartz.3d.coord","args":["--sp"]},
+  {"id":"quartz-gfnff-pbc-sp","method":"gfnff","task":"sp","input":"assets/inputs/coord/quartz.3d.coord","args":["--sp"]},
+  {"id":"quartz-gfn2-pbc-rejected","method":"gfn2","task":"sp","input":"assets/inputs/coord/quartz.3d.coord","args":["--sp"],"reject":"Native periodic GFN1-xTB and GFN2-xTB calculations are deprecated and unsupported"}
+]

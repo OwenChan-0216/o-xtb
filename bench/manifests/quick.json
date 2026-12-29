@@ -1,0 +1,10 @@
+[
+  {"id":"water-gfnff-sp","method":"gfnff","task":"sp","input":"bench/inputs/water.xyz","args":["--sp"]},
+  {"id":"water-gfn0-sp","method":"gfn0","task":"sp","input":"bench/inputs/water.xyz","args":["--sp"]},
+  {"id":"water-gfn1-sp","method":"gfn1","task":"sp","input":"bench/inputs/water.xyz","args":["--sp"]},
+  {"id":"water-gfn2-sp","method":"gfn2","task":"sp","input":"bench/inputs/water.xyz","args":["--sp"]},
+  {"id":"water-gxtb-sp","method":"gxtb","task":"sp","input":"bench/inputs/water.xyz","args":["--sp"]},
+  {"id":"oxygen-gfn2-grad-triplet","method":"gfn2","task":"grad","input":"bench/inputs/oxygen.xyz","args":["--grad","--uhf","2"]},
+  {"id":"oxygen-gfn2-grad-cation","method":"gfn2","task":"grad","input":"bench/inputs/oxygen.xyz","args":["--grad","--chrg","1","--uhf","1"]},
+  {"id":"water-gfn2-short-opt","method":"gfn2","task":"opt","input":"bench/inputs/water.xyz","args":["--lopt","--lopt-max-steps","20"]}
+]
