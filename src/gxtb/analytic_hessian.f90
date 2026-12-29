@@ -13,6 +13,7 @@ module xtb_gxtb_analytic_hessian
    use xtb_gxtb_response, only : response_result,solve_gxtb_response
    use xtb_gxtb_explicit, only : explicit_mixed,response_cross
    use xtb_gxtb_dipole_response, only : dipole_response
+   use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop,profile_count
    implicit none
    private
    public :: analytic_hessian_result,run_gxtb_analytic_hessian
@@ -32,12 +33,14 @@ contains
 !> Supply one stationary full-orbital reference. The optional controls are
 !> the relative residual tolerance and iteration limit of each CPKS solve.
 !> Columns x1,y1,z1,...; no symmetry averaging, projection or mass weighting.
-subroutine run_gxtb_analytic_hessian(env,ref,result,tol,max_iter)
+subroutine run_gxtb_analytic_hessian(env,ref,result,tol,max_iter,profile)
    type(TEnvironment), intent(inout) :: env
    type(scf_result), intent(in) :: ref
    type(analytic_hessian_result), intent(out) :: result
    real(wp), optional, intent(in) :: tol
    integer, optional, intent(in) :: max_iter
+   type(profile_context), optional, target, intent(inout) :: profile
+   type(profile_scope) :: scope
    type(fixed_geometry) :: state
    type(tangent_geometry) :: tangent
    type(response_result) :: response(3)
@@ -53,12 +56,16 @@ subroutine run_gxtb_analytic_hessian(env,ref,result,tol,max_iter)
    threshold=1.e-11_wp
    if (present(tol)) threshold=tol
    associate(z=>ref%atoms,xyz=>ref%coordinates)
+      call profile_start(profile,scope,'analytic.reference_setup')
       call prepare_fixed(env,z,xyz,ref%charge,state,n,core)
       call env%check(failed); if (failed) return
       call validate_response_reference(env,state,ref,ref%temperature)
       call env%check(failed); if (failed) return
+      call profile_stop(scope)
+      call profile_start(profile,scope,'analytic.nuclear_tangent_setup')
       call prepare_tangent(env,z,xyz,ref%charge,tangent)
       call env%check(failed); if (failed) return
+      call profile_stop(scope)
       ns=size(ref%density,3); n3=3*size(z)
       allocate(m(n,n),w(n,n,ns),tmp(n,n),fy(n,n,ns),dx(3,size(z)),dy(3,size(z)))
       allocate(fixed(n3,n3),cross(n3,n3),dip(3,n3),iterations(n3),residual(n3))
@@ -76,6 +83,7 @@ subroutine run_gxtb_analytic_hessian(env,ref,result,tol,max_iter)
          do j=1,3
             k=3*(a-1)+j
             dy=0._wp; dy(j,a)=1._wp
+            call profile_start(profile,scope,'analytic.nuclear_tangent')
             call apply_tangent(env,tangent,p,m,dy,sx,parts)
             call env%check(failed); if (failed) return
             fy(:,:,1)=sum(parts(:,:,:6),dim=3)+sum(parts(:,:,8:14),dim=3)
@@ -84,24 +92,33 @@ subroutine run_gxtb_analytic_hessian(env,ref,result,tol,max_iter)
                fy(:,:,2)=fy(:,:,1)-tmp
                fy(:,:,1)=fy(:,:,1)+tmp
             end if
+            call profile_stop(scope)
             deallocate(parts)
-            call solve_gxtb_response(env,state,ref,ref%temperature,fy,sx,response(j),threshold,max_iter)
+            call profile_count(profile,'response_columns',1)
+            call solve_gxtb_response(env,state,ref,ref%temperature,fy,sx,response(j),threshold,max_iter,profile)
             call env%check(failed); if (failed) return
             deallocate(response(j)%df)
             iterations(k)=response(j)%iterations; residual(k)=response(j)%residual
+            call profile_start(profile,scope,'analytic.dipole_response')
             call dipole_response(env,z,xyz,ref%charge,ref%density,response(j)%dp,dy,dip(:,k))
+            call profile_stop(scope)
             call env%check(failed); if (failed) return
          end do
          do i=1,n3
             dx=0._wp; dx(mod(i-1,3)+1,(i-1)/3+1)=1._wp
+            call profile_start(profile,scope,'analytic.nuclear_tangent')
             call apply_tangent(env,tangent,p,m,dx,sx,parts)
+            call profile_stop(scope)
             call env%check(failed); if (failed) return
             do j=1,3
                k=3*(a-1)+j
                dy=0._wp; dy(j,a)=1._wp
+               call profile_start(profile,scope,'analytic.response_cross')
                call response_cross(env,parts,sx,response(j)%dp,response(j)%dw,cross(i,k))
+               call profile_stop(scope)
                call env%check(failed); if (failed) return
-               call explicit_mixed(env,z,xyz,ref%charge,ref%density,w,dx,dy,terms)
+               call explicit_mixed(env,z,xyz,ref%charge,ref%density,w,dx,dy,terms,profile)
+               call profile_count(profile,'ordered_pairs',1)
                call env%check(failed); if (failed) return
                fixed(i,k)=sum(terms)
             end do

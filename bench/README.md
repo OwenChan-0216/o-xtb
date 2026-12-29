@@ -48,6 +48,58 @@ changes may block a comparison. Matching checks do **not** prove identical SCF
 roots or replace dedicated derivative, mode-subspace and pathway validation.
 There is no pass/fail threshold on timing.
 
+## Opt-in g-xTB phase profiling
+
+See the [0.7.7 hotspot and overhead measurements](gxtb-profile-0.7.7.md).
+Two developer targets are excluded from `all` and installation. They use the
+same Fortran library as the calculation, not a second implementation. The
+installed `oxtb` CLI, its JSON and its Hessian defaults are unchanged.
+
+```sh
+cmake --build build --target oxtb-profile oxtb-profile-clock
+build/oxtb-profile-clock
+python3 bench/tools/test_profile.py build/oxtb-profile
+python3 bench/tools/test_profile.py build/oxtb-profile --quick --repeat-overhead 7
+root=$PWD
+work=$(mktemp -d)
+(cd "$work" && OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  "$root/build/oxtb-profile" "$root/bench/inputs/water.xyz" analytic 0 on)
+```
+
+`oxtb-profile INPUT.xyz SOURCE UHF on|off` accepts a neutral gas-phase XYZ
+and a nonnegative unpaired-electron count. Use a fresh directory per run.
+Sources: `gradient`, `numerical`, `response`, `analytic`. Fixed benchmark
+settings: cold start, 0 K, accuracy 1e-7, displacement 0.005 bohr where
+applicable. These are **not** the defaults of every CLI task. There is no
+initial CLI property pass or optimizer. Hessians use the calculator followed
+by Suite mode analysis; this is not a timing of the complete native `--hess`.
+
+- `result.dat` is a numeric comparison stream in Fortran array order: energy
+  (Eh) then gradient (Eh/bohr), or mode-analysis Hessian (Eh/bohr²), dipole
+  derivatives (e; numerical uses the calculator's zero placeholder) and
+  frequencies (cm⁻¹). Compare on/off for the **same** source only.
+- `on` also writes `profile.json`. Require `success: true`. Sections aggregate
+  `calls`, `inclusive_s` and `exclusive_s` by name. Only exclusive seconds
+  add to `total.inclusive_s`; the root's exclusive time is unclassified work.
+  The root includes input and result I/O but not serialization of the profile,
+  process startup or shutdown. The Python overhead check includes all three.
+- `scf_history` lists completed iterations in order (step resets at each SCF),
+  energy in Eh, mixing residual, time through the convergence check and the
+  convergence flag. `metrics` contains last/max values. `counters` counts
+  attempted work; failed calculations may have partial counts. Missing counters
+  mean zero. With N atoms expect 6N cold displacements for numerical, 3N
+  response columns for response/analytic, and 9N² ordered pairs for analytic.
+- `response.mo_transforms` includes adjacent MO-space arithmetic. The eight
+  explicit contributions use six timing groups: electrostatics, anisotropy,
+  H0 + ACP, exchange + bond order, revD4 and Pulay. Shared calls are not
+  artificially divided. `explicit.shared_setup` includes the nested base,
+  first and mixed moment sections. The analytic path still uses local stencils.
+
+The acceptance script checks five geometries, result invariance, timing sums,
+work counts and failure paths. `--quick` uses water only. With repeated pairs
+it discards one warmup pair and alternates order. Do not interpret a negative
+measured overhead as a speedup. No timing value gates a test.
+
 ## Specialized benchmarks
 
 `test/` checks numerical results. `bench/tools/bench_landscape.py` measures

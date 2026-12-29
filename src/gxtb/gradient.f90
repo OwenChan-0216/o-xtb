@@ -14,6 +14,7 @@ module xtb_gxtb_gradient
    use xtb_gxtb_electrostatics, only : moment_state,electrostatic_terms,electrostatic_gradient
    use xtb_gxtb_exchange, only : exchange_terms
    use xtb_gxtb_revd4, only : dispersion_terms
+   use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop
    implicit none
    private
    public :: run_gxtb_gradient,gradient_functional
@@ -21,19 +22,23 @@ contains
 
 !> One cold SCF at xyz (bohr), followed by dE/dxyz (Eh/bohr).
 !> No gradient is allocated on failure. Charge in e, temperature in K.
-subroutine run_gxtb_gradient(env,z,xyz,charge,opts,res,grad)
+subroutine run_gxtb_gradient(env,z,xyz,charge,opts,res,grad,profile)
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),charge
    type(scf_options), intent(in) :: opts
    type(scf_result), intent(out) :: res
    real(wp), allocatable, intent(out) :: grad(:,:)
+   type(profile_context), optional, target, intent(inout) :: profile
+   type(profile_scope) :: scope
    logical :: failed
-   call run_gxtb_scf(env,z,xyz,charge,opts,res)
+   call profile_start(profile,scope,'gradient.scf')
+   call run_gxtb_scf(env,z,xyz,charge,opts,res,profile)
+   call profile_stop(scope)
    call env%check(failed)
    if (failed) return
    call gradient_shared(env,z,xyz,charge,res%input_density,res%density,res%density,grad, &
-      & coeff=res%coeff,eps=res%eps,occupations=res%occupations,iteration=res%iterations)
+      & coeff=res%coeff,eps=res%eps,occupations=res%occupations,iteration=res%iterations,profile=profile)
 end subroutine
 
 !> Analytic gradient for supplied spin-resolved density and positive energy-weighted density.
@@ -65,7 +70,7 @@ end subroutine
 
 !> Shared derivative path; the original SCF route supplies distinct potential and energy densities.
 subroutine gradient_shared(env,z,xyz,charge,potential_density,energy_density,weighted, &
-      & grad,dipole,coeff,eps,occupations,iteration)
+      & grad,dipole,coeff,eps,occupations,iteration,profile)
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),charge,potential_density(:,:,:),energy_density(:,:,:),weighted(:,:,:)
@@ -73,6 +78,8 @@ subroutine gradient_shared(env,z,xyz,charge,potential_density,energy_density,wei
    real(wp), optional, intent(out) :: dipole(3)
    real(wp), optional, intent(in) :: coeff(:,:,:),eps(:,:),occupations(:,:,:)
    integer, optional, intent(in) :: iteration
+   type(profile_context), optional, target, intent(inout) :: profile
+   type(profile_scope) :: scope,part
    type(gxtb_geometry) :: g
    type(gxtb_basis) :: b
    type(gxtb_moments) :: ints
@@ -82,13 +89,19 @@ subroutine gradient_shared(env,z,xyz,charge,potential_density,energy_density,wei
    real(wp) :: e(7),vd4(size(z)),ge(3,size(z)),gd(3,size(z)),gc(3,size(z)),wq(size(z)),wb(size(z))
    integer :: n,i,j,s,a,c
    logical :: failed
-   call prepare_gxtb_geometry(env,z,xyz,charge,g)
+   call profile_start(profile,scope,'gradient.initialization')
+   call prepare_gxtb_geometry(env,z,xyz,charge,g,profile)
    call env%check(failed)
    if (failed) return
+   call profile_start(profile,part,'gradient.basis')
    call build_gxtb_basis(env,z,g%q,g%basis_cn,b)
+   call profile_stop(part)
    call env%check(failed)
    if (failed) return
+   call profile_start(profile,part,'gradient.moments_s_d_q')
    call build_gxtb_moments(env,b,xyz,ints)
+   call profile_stop(part)
+   call profile_stop(scope)
    call env%check(failed)
    if (failed) return
    n=b%nao
@@ -104,21 +117,35 @@ subroutine gradient_shared(env,z,xyz,charge,potential_density,energy_density,wei
    p=sum(potential_density,dim=3)
    m=0.0_wp
    if (size(potential_density,3)==2) m=potential_density(:,:,1)-potential_density(:,:,2)
+   call profile_start(profile,scope,'gradient.electrostatics')
    call electrostatic_terms(env,z,xyz,g%scale,b,ints,p,m,e,f,state=pot)
+   call profile_stop(scope)
    call env%check(failed)
    if (failed) return
+   call profile_start(profile,scope,'gradient.exchange')
    call exchange_terms(z,xyz,b,ints%s,pot%q,p,m,e(:2),f,fm,vsh)
+   call profile_stop(scope)
+   call profile_start(profile,scope,'gradient.revd4')
    call dispersion_terms(z,xyz,pot%qa,e(:2),vd4)
+   call profile_stop(scope)
    pot%vsh=pot%vsh+vsh+vd4(b%shell_atom)
    p=sum(energy_density,dim=3)
    if (size(energy_density,3)==2) m=energy_density(:,:,1)-energy_density(:,:,2)
+   call profile_start(profile,scope,'gradient.electrostatics')
    call electrostatic_terms(env,z,xyz,g%scale,b,ints,p,m,e,f,state=now)
+   call profile_stop(scope)
    call env%check(failed)
    if (failed) return
+   call profile_start(profile,scope,'gradient.exchange')
    call exchange_terms(z,xyz,b,ints%s,now%q,p,m,e(:2),f,fm,ds=ds,grad=ge)
+   call profile_stop(scope)
    deallocate(fm)
+   call profile_start(profile,scope,'gradient.revd4')
    call dispersion_terms(z,xyz,now%qa,e(:2),vd4,gd)
+   call profile_stop(scope)
+   call profile_start(profile,scope,'gradient.h0')
    call one_electron(env,z,xyz,g%cn,b,ints,f,p,now%dip,h)
+   call profile_stop(scope)
    call env%check(failed)
    if (failed) return
    deallocate(f)
@@ -141,12 +168,16 @@ subroutine gradient_shared(env,z,xyz,charge,potential_density,energy_density,wei
    else
       ds=ds-sum(weighted,dim=3)
    end if
+   call profile_start(profile,scope,'gradient.contraction')
    call contract_moments(env,b,xyz,p,ds,pot%vd+h%aniso,pot%vq,h)
+   call profile_stop(scope)
    call env%check(failed)
    if (failed) return
    wq=h%ws*b%q_scf%dq+h%wh*b%q_h0%dq
    wb=h%ws*b%q_scf%dcn+h%wh*b%q_h0%dcn
+   call profile_start(profile,scope,'gradient.geometry')
    call geometry_gradient(env,g,wq,h%wc,wb,gc)
+   call profile_stop(scope)
    call env%check(failed)
    if (failed) return
    gc=gc+h%grad+ge+gd

@@ -13,6 +13,7 @@ module xtb_gxtb_calculator
    use xtb_gxtb_analytic_hessian, only : analytic_hessian_result,run_gxtb_analytic_hessian
    use xtb_gxtb_response_hessian, only : response_hessian_result,run_gxtb_response_hessian
    use xtb_gxtb_gradient, only : run_gxtb_gradient
+   use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop,profile_count
    implicit none
    private
    public :: TGxTBCalculator,newGxTBCalculator, accepts_host_restart,gxtb_curvature
@@ -20,6 +21,8 @@ module xtb_gxtb_calculator
    !> Cold-only calculator. No wavefunction or geometry cache across calls.
    type, extends(TCalculator) :: TGxTBCalculator
       type(scf_options) :: options
+      !> Borrowed by the serial benchmark only. The caller owns its lifetime.
+      type(profile_context), pointer :: profile => null()
       integer :: iterations=0, spin=0
       !> Native Hessian selection. Landscape requests carry their own source.
       character(9) :: hessian_source='numerical'
@@ -85,7 +88,7 @@ subroutine singlepoint(self,env,mol,chk,printlevel,restart,energy,gradient,sigma
    end if
    self%options%accuracy=self%accuracy
    self%options%uhf=mol%uhf
-   call run_gxtb_gradient(env,mol%at,mol%xyz,mol%chrg,self%options,state,grad)
+   call run_gxtb_gradient(env,mol%at,mol%xyz,mol%chrg,self%options,state,grad,profile=self%profile)
    self%iterations=state%iterations
    call env%check(failed)
    if (failed) return
@@ -138,12 +141,15 @@ subroutine gxtb_curvature(env,calc,mol,source,step,accuracy,hess,dipgrad)
    type(analytic_hessian_result) :: analytic
    type(response_hessian_result) :: response
    real(wp) :: asymmetry
+   type(profile_context), pointer :: profile
+   type(profile_scope) :: region
    integer :: n
    logical :: failed
    n=3*mol%n
    select type(calc)
    type is(TGxTBCalculator)
       opts=calc%options
+      profile=>calc%profile
    class default
       call env%error('Hessian source '//trim(source)//' requires --gxtb','gxtb_curvature'); return
    end select
@@ -159,21 +165,26 @@ subroutine gxtb_curvature(env,calc,mol,source,step,accuracy,hess,dipgrad)
       end if
    end if
    opts%accuracy=accuracy; opts%uhf=mol%uhf
-   call run_gxtb_scf(env,mol%at,mol%xyz,mol%chrg,opts,ref)
+   call profile_start(profile,region,'hessian.reference')
+   call run_gxtb_scf(env,mol%at,mol%xyz,mol%chrg,opts,ref,profile=profile)
+   call profile_stop(region)
    call env%check(failed); if (failed) return
    if (source=='analytic') then
-      call run_gxtb_analytic_hessian(env,ref,analytic)
+      call run_gxtb_analytic_hessian(env,ref,analytic,profile=profile)
       call env%check(failed); if (failed) return
+      call profile_start(profile,region,'hessian.symmetrize')
       asymmetry=analytic%asymmetry
       hess=0.5_wp*(analytic%hessian+transpose(analytic%hessian))
       if (present(dipgrad)) dipgrad=analytic%dipole_derivatives
    else
-      call run_gxtb_response_hessian(env,ref,step,response)
+      call run_gxtb_response_hessian(env,ref,step,response,profile=profile)
       call env%check(failed); if (failed) return
+      call profile_start(profile,region,'hessian.symmetrize')
       asymmetry=response%asymmetry
       hess=0.5_wp*(response%hessian+transpose(response%hessian))
       if (present(dipgrad)) dipgrad=response%dipole_derivatives
    end if
+   call profile_stop(region)
    write(env%unit,'(1x,a,a,a,es12.4,a,es12.4,a)') 'g-xTB Hessian: ',trim(source), &
       & '; reference accuracy ',accuracy,'; raw asymmetry ',asymmetry,' Eh/bohr^2'
 end subroutine
@@ -228,6 +239,7 @@ subroutine cold_hessian(self,env,mol0,chk0,list,step,hess,dipgrad,polgrad,odlr,f
       do k=1,3
          do j=1,2
             mol%xyz(k,a)=mol0%xyz(k,a)+(3-2*j)*step
+            call profile_count(self%profile,'cold_displacements',1)
             call probe%singlepoint(env,mol,chk,0,.false.,energy,g(:,:,j),sigma,gap,result)
             call env%check(failed)
             if (failed) return

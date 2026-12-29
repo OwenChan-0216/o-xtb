@@ -13,6 +13,7 @@ module xtb_gxtb_geometry
    use xtb_gxtb_v201, only : cn_rcov, eeqbc_chi, eeqbc_eta, eeqbc_rad, eeqbc_kcnchi, &
       & eeqbc_kqchi, eeqbc_cap, eeqbc_cov_radii, eeqbc_avg_cn, eeqbc_rvdw_scale, &
       & increment, rep_alpha, rep_cn, ipea_cn, hubbard_cn, aes_dip_scale
+   use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop
    implicit none
    private
    public :: gxtb_geometry, prepare_gxtb_geometry, geometry_gradient, geometry_tangent, geometry_mixed, solve_gxtb_charges
@@ -114,11 +115,13 @@ end subroutine
 
 !> Build molecular CN, basis CN, EEQ-BC charges and CN scales from xyz in
 !> bohr and total charge in e. No periodic images or fragment constraints.
-subroutine prepare_gxtb_geometry(env,z,xyz,charge,g)
+subroutine prepare_gxtb_geometry(env,z,xyz,charge,g,profile)
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),charge
    type(gxtb_geometry), intent(out) :: g
+   type(profile_context), optional, target, intent(inout) :: profile
+   type(profile_scope) :: scope
    real(wp), allocatable :: a(:,:),rhs(:),y(:)
    real(wp) :: c(3),dc(3),r,p,dp,den,f,der,sigma
    integer :: n,m,i,j,k
@@ -133,6 +136,7 @@ subroutine prepare_gxtb_geometry(env,z,xyz,charge,g)
    g%z=z
    g%xyz=xyz
    allocate(g%cn(n),g%basis_cn(n),g%bc_cn(n),g%qloc(n),g%cap(n,n),g%scale(n,4),g%dscale(n,4),a(m,m),rhs(m))
+   call profile_start(profile,scope,'geometry.cn')
    g%cn=0.0_wp
    g%basis_cn=0.0_wp
    g%bc_cn=0.0_wp
@@ -161,6 +165,8 @@ subroutine prepare_gxtb_geometry(env,z,xyz,charge,g)
          g%cap(j,j)=g%cap(j,j)+p
       end do
    end do
+   call profile_stop(scope)
+   call profile_start(profile,scope,'geometry.eeq')
    g%dw=-0.3_wp*eeqbc_rad(z)/eeqbc_avg_cn(z)**0.75_wp
    g%width=eeqbc_rad(z)+g%dw*g%bc_cn
    if (any(abs(g%width)<1.e-12_wp)) then
@@ -190,6 +196,7 @@ subroutine prepare_gxtb_geometry(env,z,xyz,charge,g)
       end do
    end do
    call solve_gxtb_charges(env,a,rhs,g%lu,g%piv,y)
+   call profile_stop(scope)
    call env%check(failed)
    if (.not.failed) g%q=y(:n)
 end subroutine

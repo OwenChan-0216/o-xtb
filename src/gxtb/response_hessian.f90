@@ -12,6 +12,7 @@ module xtb_gxtb_response_hessian
    use xtb_gxtb_response, only : response_result,solve_gxtb_response
    use xtb_gxtb_tangent, only : tangent_geometry,prepare_tangent,apply_tangent
    use xtb_gxtb_gradient, only : gradient_functional
+   use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop,profile_count
    implicit none
    private
    public :: response_hessian_result,run_gxtb_response_hessian
@@ -29,13 +30,15 @@ contains
 !> Differentiate one stationary molecular reference, without displaced SCFs.
 !> step (bohr) controls the O(step**2) extrapolated-gradient stencil only.
 !> Cartesian order is x1,y1,z1,... . Neither masses nor constraints are applied.
-subroutine run_gxtb_response_hessian(env,ref,step,result,tol,max_iter)
+subroutine run_gxtb_response_hessian(env,ref,step,result,tol,max_iter,profile)
    type(TEnvironment), intent(inout) :: env
    type(scf_result), intent(in) :: ref
    real(wp), intent(in) :: step
    type(response_hessian_result), intent(out) :: result
    real(wp), optional, intent(in) :: tol
    integer, optional, intent(in) :: max_iter
+   type(profile_context), optional, target, intent(inout) :: profile
+   type(profile_scope) :: scope
    type(fixed_geometry) :: state
    type(tangent_geometry) :: tangent
    type(response_result) :: response
@@ -63,9 +66,11 @@ subroutine run_gxtb_response_hessian(env,ref,step,result,tol,max_iter)
       call validate_response_reference(env,state,ref,ref%temperature)
       call env%check(failed)
       if (failed) return
+      call profile_start(profile,scope,'response_hessian.nuclear_tangent_setup')
       call prepare_tangent(env,z,xyz,ref%charge,tangent)
       call env%check(failed)
       if (failed) return
+      call profile_stop(scope)
       ns=size(ref%density,3); n3=3*size(z)
       allocate(dx(3,size(z)),m(n,n),w(n,n,ns),tmp(n,n),fy(n,n,ns),h(n3,n3),dip(3,n3),iterations(n3),residual(n3))
       p=sum(ref%density,dim=3); m=0.0_wp
@@ -79,7 +84,9 @@ subroutine run_gxtb_response_hessian(env,ref,step,result,tol,max_iter)
       do k=1,n3
          a=(k-1)/3+1; i=mod(k-1,3)+1
          dx=0.0_wp; dx(i,a)=1.0_wp
+         call profile_start(profile,scope,'response_hessian.nuclear_tangent')
          call apply_tangent(env,tangent,p,m,dx,ds,parts)
+         call profile_stop(scope)
          call env%check(failed)
          if (failed) return
          fy(:,:,1)=sum(parts(:,:,:6),dim=3)+sum(parts(:,:,8:14),dim=3)
@@ -89,10 +96,12 @@ subroutine run_gxtb_response_hessian(env,ref,step,result,tol,max_iter)
             fy(:,:,1)=fy(:,:,1)+tmp
          end if
          deallocate(parts)
-         call solve_gxtb_response(env,state,ref,ref%temperature,fy,ds,response,threshold,max_iter)
+         call profile_count(profile,'response_columns',1)
+         call solve_gxtb_response(env,state,ref,ref%temperature,fy,ds,response,threshold,max_iter,profile)
          call env%check(failed)
          if (failed) return
          iterations(k)=response%iterations; residual(k)=response%residual
+         call profile_start(profile,scope,'response_hessian.gradient_stencil')
          call gradient_functional(env,z,xyz+step*dx,ref%charge,ref%density+step*response%dp, &
             & w+step*response%dw,gp,mp)
          call env%check(failed)
@@ -101,6 +110,7 @@ subroutine run_gxtb_response_hessian(env,ref,step,result,tol,max_iter)
             & w-step*response%dw,gm,mm)
          call env%check(failed)
          if (failed) return
+         call profile_stop(scope)
          h(:,k)=reshape((gp-gm)/(2*step),[n3])
          dip(:,k)=(mp-mm)/(2*step)
       end do

@@ -8,6 +8,7 @@ module xtb_gxtb_response
    use xtb_mctc_blas, only : mctc_gemm
    use xtb_gxtb_fixed, only : fixed_geometry,apply_gxtb_kernel
    use xtb_gxtb_scf, only : scf_result,validate_response_reference
+   use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop,profile_count,profile_metric
    implicit none
    private
    public :: response_result,solve_gxtb_response
@@ -24,7 +25,7 @@ module xtb_gxtb_response
 contains
 !> Solve one fixed-density AO perturbation using symmetric matrix-free pair CG.
 !> fy and sy are first derivatives of the Fock and overlap in Eh and dimensionless units.
-subroutine solve_gxtb_response(env,state,ref,temperature,fy,sy,result,tol,max_iter)
+subroutine solve_gxtb_response(env,state,ref,temperature,fy,sy,result,tol,max_iter,profile)
    type(TEnvironment), intent(inout) :: env
    type(fixed_geometry), intent(in) :: state
    type(scf_result), intent(in) :: ref
@@ -32,11 +33,14 @@ subroutine solve_gxtb_response(env,state,ref,temperature,fy,sy,result,tol,max_it
    type(response_result), intent(out) :: result
    real(wp), intent(in), optional :: tol
    integer, intent(in), optional :: max_iter
+   type(profile_context), optional, target, intent(inout) :: profile
+   type(profile_scope) :: scope,scope_kernel,scope_total
    integer :: n,ns,s,p,q,it,limit
    real(wp) :: eps_tol,bnorm,rr,alpha,beta,rz,rznew,denom,kt,occmax,dfp,dfq,d1,d2,d3,mu_num,mu_den
    real(wp), allocatable :: d1m(:,:,:),d2m(:,:,:),d3m(:,:,:),h(:,:,:),x(:,:,:),r(:,:,:),z(:,:,:),ap(:,:,:)
    real(wp), allocatable :: dps(:,:,:),dpt(:,:,:),dft(:,:,:),dwt(:,:,:),kdp(:,:,:),rhs(:,:,:),mo(:,:),work(:,:),mof(:,:,:)
    logical :: failed
+   call profile_start(profile,scope_total,'response.cpks_total')
    result%converged=.false.; result%iterations=0; result%residual=huge(1.0_wp)
    n=size(sy,1); ns=size(fy,3)
    eps_tol=1.0e-8_wp; if(present(tol)) eps_tol=tol
@@ -96,6 +100,7 @@ subroutine solve_gxtb_response(env,state,ref,temperature,fy,sy,result,tol,max_it
       end do
    end do
    ! Overlap-driven density response, including finite-T fixed-electron-number projection.
+   call profile_start(profile,scope,'response.mo_transforms')
    dps=0.0_wp
    do s=1,ns
       mu_num=0.0_wp; mu_den=0.0_wp
@@ -115,8 +120,12 @@ subroutine solve_gxtb_response(env,state,ref,temperature,fy,sy,result,tol,max_it
       end if
       call transform_from_mo(ref%coeff(:,:,s),mo,dps(:,:,s),work)
    end do
+   call profile_stop(scope)
+   call profile_start(profile,scope,'response.kernel')
    call apply_gxtb_kernel(env,state,ref%density,dps,kdp)
    call env%check(failed); if(failed) return
+   call profile_stop(scope)
+   call profile_start(profile,scope,'response.mo_transforms')
    dft=fy+kdp
    do s=1,ns
       ! A spin-wise energy zero lambda*S cannot change occupations at
@@ -128,12 +137,15 @@ subroutine solve_gxtb_response(env,state,ref,temperature,fy,sy,result,tol,max_it
       rhs(:,:,s)=h(:,:,s)*mo
       if(kt>0.0_wp) call project_diagonal(rhs(:,:,s),h(:,:,s))
    end do
+   call profile_stop(scope)
    x=0.0_wp; r=rhs; z=r; bnorm=sqrt(sum(rhs*rhs))
    if(bnorm<=tiny(1.0_wp)) then
       result%converged=.true.; result%iterations=0; result%residual=0.0_wp
    else
       rz=sum(r*z)
+      call profile_start(profile,scope,'response.cg_iterations')
       do it=1,limit
+         call profile_start(profile,scope_kernel,'response.mo_transforms')
          dpt=0.0_wp
          do s=1,ns
             ! For h=sqrt(-D1), solve (I+h K h)x=h B, then dP=dPs-h x.
@@ -141,13 +153,18 @@ subroutine solve_gxtb_response(env,state,ref,temperature,fy,sy,result,tol,max_it
             mo=h(:,:,s)*z(:,:,s)
             call transform_from_mo(ref%coeff(:,:,s),mo,dpt(:,:,s),work)
          end do
+         call profile_stop(scope_kernel)
+         call profile_start(profile,scope_kernel,'response.kernel')
          call apply_gxtb_kernel(env,state,ref%density,dpt,kdp)
+         call profile_stop(scope_kernel)
          call env%check(failed); if(failed) return
+         call profile_start(profile,scope_kernel,'response.mo_transforms')
          do s=1,ns
             call transform_to_mo(ref%coeff(:,:,s),kdp(:,:,s),mo,work)
             ap(:,:,s)=z(:,:,s)+h(:,:,s)*mo
             if(kt>0.0_wp) call project_diagonal(ap(:,:,s),h(:,:,s))
          end do
+         call profile_stop(scope_kernel)
          denom=sum(z*ap)
          if(.not.ieee_is_finite(denom)) exit
          if(denom<=tiny(1.0_wp)) exit
@@ -164,23 +181,31 @@ subroutine solve_gxtb_response(env,state,ref,temperature,fy,sy,result,tol,max_it
          rznew=sum(r*r); if(rz<=tiny(1.0_wp)) exit
          beta=rznew/rz; z=r+beta*z; rz=rznew
       end do
+      call profile_stop(scope)
    end if
+   call profile_count(profile,'cg_iterations',result%iterations)
+   call profile_metric(profile,'response.final_residual',result%residual)
    if(.not.result%converged) then
       call env%error('Matrix-free response CG failed to converge; relative residual='//real_text(result%residual), &
          & 'solve_gxtb_response'); return
    end if
+   call profile_start(profile,scope,'response.mo_transforms')
    dpt=dps
    do s=1,ns
       mo=-h(:,:,s)*x(:,:,s)
       call transform_from_mo(ref%coeff(:,:,s),mo,dpt(:,:,s),work)
       dpt(:,:,s)=dpt(:,:,s)+dps(:,:,s)
    end do
+   call profile_stop(scope)
+   call profile_start(profile,scope,'response.kernel')
    call apply_gxtb_kernel(env,state,ref%density,dpt,kdp)
+   call profile_stop(scope)
    call env%check(failed)
    if(failed) then
       result%converged=.false.
       return
    end if
+   call profile_start(profile,scope,'response.mo_transforms')
    dft=fy+kdp; dwt=0.0_wp
    do s=1,ns
       call transform_to_mo(ref%coeff(:,:,s),dft(:,:,s),mo,work)
@@ -199,11 +224,13 @@ subroutine solve_gxtb_response(env,state,ref,temperature,fy,sy,result,tol,max_it
       end if
       call transform_from_mo(ref%coeff(:,:,s),mo,dwt(:,:,s),work)
    end do
+   call profile_stop(scope)
    if(.not.all(ieee_is_finite(dpt)).or..not.all(ieee_is_finite(dwt)).or..not.all(ieee_is_finite(dft))) then
       result%converged=.false.; call env%error('Nonfinite response output','solve_gxtb_response'); return
    end if
    allocate(result%dp(n,n,ns),result%dw(n,n,ns),result%df(n,n,ns))
    result%dp=0.5_wp*(dpt+transpose3(dpt)); result%dw=0.5_wp*(dwt+transpose3(dwt)); result%df=0.5_wp*(dft+transpose3(dft))
+   call profile_stop(scope_total)
 end subroutine
 
 !> Transform an AO matrix C^T A C using BLAS-backed O(n^3) products.

@@ -80,6 +80,7 @@ module xtb_landscape_vib_modes
    use xtb_freq_utils, only : massWeightHessian, diagHessian
    use xtb_landscape_settings, only : landscape_vib_settings, landscape_log_failed
    use xtb_landscape_results, only : landscape_vib_result
+   use xtb_gxtb_profile, only : profile_context, profile_scope, profile_start, profile_stop
    implicit none(type, external)
    private
 
@@ -113,7 +114,7 @@ contains
 !> same non mass weighted form, i.e. exactly the matrix the `hessian` file of
 !> the existing `--hess` run contains (mass weighted projection, then
 !> un-weighted); the task writes it from here.
-subroutine landscape_vib_analysis(env, mol, hessian, settings, vib, fail)
+subroutine landscape_vib_analysis(env, mol, hessian, settings, vib, fail, profile)
    character(len=*), parameter :: source = 'landscape_vib_analysis'
    !> Computational environment
    type(TEnvironment), intent(inout) :: env
@@ -127,7 +128,10 @@ subroutine landscape_vib_analysis(env, mol, hessian, settings, vib, fail)
    type(landscape_vib_result), intent(out) :: vib
    !> Failure flag
    logical, intent(out) :: fail
+   !> Optional profiling context; sections are reported under stable labels.
+   type(profile_context), optional, target, intent(inout) :: profile
 
+   type(profile_scope) :: scope
    real(wp), allocatable :: work(:, :), ev(:), freq_cm(:)
    real(wp), allocatable :: atmass_amu(:), overlap(:)
    real(wp), allocatable :: rbasis(:, :)
@@ -157,6 +161,7 @@ subroutine landscape_vib_analysis(env, mol, hessian, settings, vib, fail)
       if (linear) n_zero = 5
    end if
 
+   call profile_start(profile, scope, 'modes.projection')
    ! the engine guarantees symmetry, but the matrix may come from anywhere
    ! (a file, an analytic model), and `diagHessian` reads only one triangle
    hessian = 0.5_wp*(hessian + transpose(hessian))
@@ -171,15 +176,19 @@ subroutine landscape_vib_analysis(env, mol, hessian, settings, vib, fail)
    ! before the mass weighting).
    hessian = work
    call landscape_vib_mass_unweight(hessian, mol%atmass)
+   call profile_stop(scope)
 
    nlog = env%nLog
    allocate(ev(n3))
+   call profile_start(profile, scope, 'modes.eigensolve')
    call diagHessian(env, work, ev)
+   call profile_stop(scope)
    if (landscape_log_failed(env, nlog)) then
       fail = .true.
       return
    end if
 
+   call profile_start(profile, scope, 'modes.classification')
    allocate(freq_cm(n3), order(n3))
    freq_cm = autorcm*ev
 
@@ -269,6 +278,7 @@ subroutine landscape_vib_analysis(env, mol, hessian, settings, vib, fail)
       call env%error("too few rot/trans modes found, the Hessian is unusable: "//&
          & "found less than the expected rotational/translational modes", source)
       fail = .true.
+      call profile_stop(scope)
       return
    end if
 
@@ -294,9 +304,12 @@ subroutine landscape_vib_analysis(env, mol, hessian, settings, vib, fail)
       call env%error("internal error of the frequency analysis: the mode "//&
          & "sorting did not assign every mode", source)
       fail = .true.
+      call profile_stop(scope)
       return
    end if
+   call profile_stop(scope)
 
+   call profile_start(profile, scope, 'modes.assembly')
    allocate(vib%freq(n3), vib%modes(n3, n3), vib%rmass(n3), source=0.0_wp)
    vib%modes = 0.0_wp
    do i = 1, n_zero
@@ -328,6 +341,7 @@ subroutine landscape_vib_analysis(env, mol, hessian, settings, vib, fail)
          & "the expected number of near-zero modes; the additional ones are "//&
          & "kept in ascending order after the projected modes", source)
    end if
+   call profile_stop(scope)
 
 end subroutine landscape_vib_analysis
 

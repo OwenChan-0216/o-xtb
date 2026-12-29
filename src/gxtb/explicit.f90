@@ -16,6 +16,7 @@ module xtb_gxtb_explicit
    use xtb_gxtb_h0, only : h0_mixed
    use xtb_gxtb_exchange, only : exchange_mixed
    use xtb_gxtb_revd4, only : dispersion_mixed
+   use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop
    implicit none
    private
    public :: explicit_mixed,response_cross
@@ -44,11 +45,13 @@ end subroutine
 !> Fixed-P,W mixed derivative (Eh/bohr**2 for Cartesian unit vectors).
 !> Order: electrostatics, dipole anisotropy, H0, ACP, exchange, bond order,
 !> revD4 including ATM, negative energy-weighted overlap (Pulay).
-subroutine explicit_mixed(env,z,xyz,charge,density,weighted,dx,dy,terms)
+subroutine explicit_mixed(env,z,xyz,charge,density,weighted,dx,dy,terms,profile)
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),charge,density(:,:,:),weighted(:,:,:),dx(:,:),dy(:,:)
    real(wp), intent(out) :: terms(8)
+   type(profile_context), optional, target, intent(inout) :: profile
+   type(profile_scope) :: scope,scope_total,moments
    type(gxtb_geometry) :: g
    type(gxtb_basis) :: b
    type(gxtb_moments) :: base,x,y,xy,zero
@@ -59,6 +62,7 @@ subroutine explicit_mixed(env,z,xyz,charge,density,weighted,dx,dy,terms)
    real(wp) :: e(7),v(8)
    integer :: n,ns,i
    logical :: failed
+   call profile_start(profile,scope_total,'explicit.total')
    terms=0._wp
    ns=size(density,3)
    if (any(shape(dx)/=[3,size(z)]).or.any(shape(dy)/=shape(dx)).or.ns<1.or.ns>2.or. &
@@ -66,6 +70,7 @@ subroutine explicit_mixed(env,z,xyz,charge,density,weighted,dx,dy,terms)
       & .not.all(ieee_is_finite(weighted)).or..not.all(ieee_is_finite(dx)).or..not.all(ieee_is_finite(dy))) then
       call env%error('Invalid directions or spin densities','explicit_mixed'); return
    end if
+   call profile_start(profile,scope,'explicit.shared_setup')
    call prepare_gxtb_geometry(env,z,xyz,charge,g)
    call env%check(failed); if (failed) return
    call build_gxtb_basis(env,z,g%q,g%basis_cn,b)
@@ -91,14 +96,22 @@ subroutine explicit_mixed(env,z,xyz,charge,density,weighted,dx,dy,terms)
    ! All four scales are affine in sqrt(CN + 1e-12).
    ax=g%dscale*spread(cx,2,4); ay=g%dscale*spread(cy,2,4)
    axy=g%dscale*spread(cxy-0.5_wp*cx*cy/(g%cn+1.e-12_wp),2,4)
+   call profile_start(profile,moments,'explicit.moments_base')
    call build_gxtb_moments(env,b,xyz,base)
+   call profile_stop(moments)
    call env%check(failed); if (failed) return
+   call profile_start(profile,moments,'explicit.moments_first')
    call moments_tangent(env,b,xyz,dx,b%q_scf%dq*qx+b%q_scf%dcn*ux,x)
    call env%check(failed); if (failed) return
    call moments_tangent(env,b,xyz,dy,b%q_scf%dq*qy+b%q_scf%dcn*uy,y)
    call env%check(failed); if (failed) return
+   call profile_stop(moments)
+   call profile_start(profile,moments,'explicit.moments_mixed')
    call moments_mixed(env,z,xyz,g%q,g%basis_cn,dx,dy,qx,qy,qxy,ux,uy,uxy,xy)
+   call profile_stop(moments)
    call env%check(failed); if (failed) return
+   call profile_stop(scope)
+   call profile_start(profile,scope,'explicit.electrostatics_group')
    call electrostatic_terms(env,z,xyz,g%scale,b,base,p,m,e,f,state=st)
    call env%check(failed); if (failed) return
    call populations(b,p,m,x,bx)
@@ -114,16 +127,28 @@ subroutine explicit_mixed(env,z,xyz,charge,density,weighted,dx,dy,terms)
    call fixed_moment_mixed(env,z,xyz,b,st,g%scale,dx,dy,ax,ay,axy,v(1))
    call env%check(failed); if (failed) return
    v(1)=v(1)+contract(st,bxy)+contract(vx,by)+contract(vy,bx)
+   call profile_stop(scope)
+   call profile_start(profile,scope,'explicit.dipole_anisotropy')
    v(2)=anisotropy(z,xyz,dx,dy,st%dip,bx%dip,by%dip,bxy%dip)
+   call profile_stop(scope)
+   call profile_start(profile,scope,'explicit.h0_acp_group')
    call h0_mixed(env,z,xyz,g%q,g%basis_cn,g%cn,p,dx,dy,qx,qy,qxy,ux,uy,uxy,cx,cy,cxy,v(3:4))
    call env%check(failed); if (failed) return
+   call profile_stop(scope)
+   call profile_start(profile,scope,'explicit.exchange_bond_order_group')
    call exchange_mixed(z,xyz,b,p,m,base%s,st%q,dx,dy,x%s,y%s,xy%s,bx%q,by%q,bxy%q,v(5:6))
+   call profile_stop(scope)
+   call profile_start(profile,scope,'explicit.revd4')
    call dispersion_mixed(z,xyz,st%qa,dx,dy,bx%qa,by%qa,bxy%qa,v(7))
+   call profile_stop(scope)
+   call profile_start(profile,scope,'explicit.pulay')
    v(8)=-sum(sum(weighted,dim=3)*xy%s)
+   call profile_stop(scope)
    if (.not.all(ieee_is_finite(v))) then
       call env%error('Nonfinite mixed derivative','explicit_mixed'); return
    end if
    terms=v
+   call profile_stop(scope_total)
 end subroutine
 
 ! Mulliken variations at fixed density: no neutral population offset.

@@ -10,6 +10,8 @@ module xtb_gxtb_scf
    use xtb_type_environment, only : TEnvironment
    use xtb_gxtb_fixed, only : fixed_geometry,prepare_fixed,initial_fock,evaluate_fixed, &
       & matches_fixed_geometry,neutral_electrons
+   use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop,profile_count,profile_metric, &
+      & profile_iteration
    implicit none
    private
    public :: scf_options,scf_result,run_gxtb_scf,diis_weights,validate_response_reference
@@ -184,10 +186,12 @@ subroutine fill(env,nel,kt,eps,occ,ts,occupation_tol)
    end do
 end subroutine
 
-subroutine diagonalize(env,s,f,nel,kt,factor,eps,c,occ,density,ts,occupation_tol)
+subroutine diagonalize(env,s,f,nel,kt,factor,eps,c,occ,density,ts,occupation_tol,profile)
    type(TEnvironment), intent(inout) :: env
    real(wp), intent(in) :: s(:,:),f(:,:),nel,kt,factor,occupation_tol
    real(wp), intent(out) :: eps(:),c(:,:),occ(:),density(:,:),ts
+   type(profile_context), optional, target, intent(inout) :: profile
+   type(profile_scope) :: scope
    real(wp), allocatable :: tmp(:,:),work(:)
    integer :: n,info,i
    logical :: failed
@@ -195,31 +199,39 @@ subroutine diagonalize(env,s,f,nel,kt,factor,eps,c,occ,density,ts,occupation_tol
    allocate(tmp(n,n),work(64*n))
    tmp=s
    c=f
+   call profile_start(profile,scope,'scf.eigensolve')
    call lapack_sygv(1,'V','L',n,c,n,tmp,n,eps,work,size(work),info)
+   call profile_stop(scope)
    if (info/=0.or..not.all(ieee_is_finite(eps))) then
       call env%error('g-xTB generalized eigensolve failed; check overlap','run_gxtb_scf')
       return
    end if
+   call profile_start(profile,scope,'scf.occupancy')
    call fill(env,nel,kt,eps,occ,ts,occupation_tol)
+   call profile_stop(scope)
    call env%check(failed)
    if (failed) return
    occ=occ*factor
    ts=ts*factor
+   call profile_start(profile,scope,'scf.density')
    do i=1,n
       tmp(:,i)=c(:,i)*occ(i)
    end do
    call mctc_gemm(tmp,c,density,transb='T')
    density=0.5_wp*(density+transpose(density))
+   call profile_stop(scope)
 end subroutine
 
 !> Cold-start g-xTB 2.0.1 SCF. xyz is in bohr, charge in e and temperature
 !> in K. Nonconvergence sets env error and retains the diagnostic trace.
-subroutine run_gxtb_scf(env,z,xyz,charge,opts,res)
+subroutine run_gxtb_scf(env,z,xyz,charge,opts,res,profile)
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),charge
    type(scf_options), intent(in) :: opts
    type(scf_result), intent(out) :: res
+   type(profile_context), optional, target, intent(inout) :: profile
+   type(profile_scope) :: scope,part
    type(fixed_geometry) :: state
    type(mixer) :: hist
    real(wp), allocatable :: f0(:,:),raw(:,:,:),f(:,:,:),p(:,:),m(:,:),spin(:,:)
@@ -237,10 +249,14 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res)
       call env%error('Invalid g-xTB SCF options','run_gxtb_scf')
       return
    end if
-   call prepare_fixed(env,z,xyz,charge,state,n,res%core)
+   call profile_start(profile,scope,'scf.initialization')
+   call prepare_fixed(env,z,xyz,charge,state,n,res%core,profile)
    call env%check(failed)
    if (failed) return
-   call initial_fock(env,state,res%overlap,neutral,f0)
+   call profile_start(profile,part,'scf.initial_fock')
+   call initial_fock(env,state,res%overlap,neutral,f0,profile)
+   call profile_stop(part)
+   call profile_stop(scope)
    call env%check(failed)
    if (failed) return
    nel=neutral-charge
@@ -265,12 +281,18 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res)
    emet=.false.
    rmet=.false.
    do it=1,limit
+      call profile_start(profile,scope,'scf.iteration')
+      call profile_count(profile,'scf.iterations',1)
+      call profile_start(profile,part,'scf.diis')
       call mix(hist,it,opts,raw,res%mixed,res%residual(it),res%fallbacks)
+      call profile_stop(part)
       if (it>1) res%input_density=res%density
       res%entropy_term=0.0_wp
       do s=1,ns
+         call profile_start(profile,part,'scf.diagonalize')
          call diagonalize(env,res%overlap,res%mixed(:,:,s),target(s),kt,factor,res%eps(:,s),res%coeff(:,:,s), &
-            & res%occupations(:,s,it),res%density(:,:,s),ts,opts%occupation_tol)
+            & res%occupations(:,s,it),res%density(:,:,s),ts,opts%occupation_tol,profile)
+         call profile_stop(part)
          call env%check(failed)
          if (failed) return
          res%entropy_term=res%entropy_term+ts
@@ -279,7 +301,9 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res)
       p=sum(res%density,dim=3)
       m=0.0_wp
       if (ns==2) m=res%density(:,:,1)-res%density(:,:,2)
-      call evaluate_fixed(env,state,p,m,res%terms,f)
+      call profile_start(profile,part,'scf.fixed_evaluation')
+      call evaluate_fixed(env,state,p,m,res%terms,f,profile)
+      call profile_stop(part)
       call env%check(failed)
       if (failed) return
       res%iterations=it
@@ -292,19 +316,28 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res)
       emet=emet.or.abs(de)<1.e-6_wp*opts%accuracy
       rmet=rmet.or.(it>1.and.res%residual(it)<2.e-5_wp*opts%accuracy)
       res%converged=emet.and.rmet
+      if (present(profile)) call profile_iteration(profile,it,res%energy,res%residual(it),res%converged)
+      if (it>1) call profile_metric(profile,'scf.energy_delta',abs(de))
+      call profile_metric(profile,'scf.density_residual',res%residual(it))
+      call profile_metric(profile,'scf.iteration_count',real(it,wp))
+      call profile_metric(profile,'scf.converged',real(merge(1,0,res%converged),wp))
       if (res%converged) then
          res%atoms=z; res%coordinates=xyz; res%resolved_uhf=uhf
          res%charge=charge; res%temperature=opts%temperature
          res%occupation_tol=opts%occupation_tol
+         call profile_stop(scope)
          return
       end if
       hist%enabled=hist%enabled.or.it>=3.or.abs(de)<1.e-12_wp
+      call profile_start(profile,part,'scf.assemble_fock')
       raw(:,:,1)=sum(f(:,:,:6),dim=3)+sum(f(:,:,8:14),dim=3)
       if (ns==2) then
          spin=f(:,:,7)+f(:,:,15)+f(:,:,16)
          raw(:,:,2)=raw(:,:,1)-spin
          raw(:,:,1)=raw(:,:,1)+spin
       end if
+      call profile_stop(part)
+      call profile_stop(scope)
    end do
    call env%error('g-xTB SCF iteration limit reached','run_gxtb_scf')
 end subroutine

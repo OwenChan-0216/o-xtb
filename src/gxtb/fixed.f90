@@ -13,6 +13,7 @@ module xtb_gxtb_fixed
    use xtb_gxtb_h0, only : one_electron
    use xtb_gxtb_exchange, only : exchange_terms,exchange_kernel
    use xtb_gxtb_revd4, only : dispersion_terms,dispersion_kernel
+   use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop
    implicit none
    private
    public :: fixed_geometry,prepare_fixed,evaluate_fixed,initial_fock
@@ -30,27 +31,36 @@ contains
 
 !> Prepare the one-electron matrices for xyz in bohr and total charge in e.
 !> Return the AO dimension and separate, density-independent core increment (Eh).
-subroutine prepare_fixed(env,z,xyz,charge,state,nao,core)
+subroutine prepare_fixed(env,z,xyz,charge,state,nao,core,profile)
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),charge
    type(fixed_geometry), intent(out) :: state
    integer, intent(out) :: nao
    real(wp), intent(out) :: core
+   type(profile_context), optional, target, intent(inout) :: profile
+   type(profile_scope) :: scope,part
    type(gxtb_geometry) :: g
    logical :: failed
    nao=0
    core=0.0_wp
-   call prepare_gxtb_geometry(env,z,xyz,charge,g)
+   call profile_start(profile,scope,'fixed.initialization')
+   call prepare_gxtb_geometry(env,z,xyz,charge,g,profile)
    call env%check(failed)
    if (failed) return
+   call profile_start(profile,part,'fixed.basis')
    call build_gxtb_basis(env,z,g%q,g%basis_cn,state%b)
+   call profile_stop(part)
    call env%check(failed)
    if (failed) return
+   call profile_start(profile,part,'fixed.moments_s_d_q')
    call build_gxtb_moments(env,state%b,xyz,state%ints)
+   call profile_stop(part)
    call env%check(failed)
    if (failed) return
+   call profile_start(profile,part,'fixed.h0')
    call one_electron(env,z,xyz,g%cn,state%b,state%ints,state%h)
+   call profile_stop(part)
    call env%check(failed)
    if (failed) return
    state%charge=charge
@@ -60,6 +70,7 @@ subroutine prepare_fixed(env,z,xyz,charge,state,nao,core)
    state%z=z
    nao=state%b%nao
    core=g%core
+   call profile_stop(scope)
 end subroutine
 
 !> Reference valence population (electrons), including fractional table remainders.
@@ -78,11 +89,13 @@ end function
 !> Cold start: distribute EEQ-BC over reference occupations, with zero
 !> density, moments and spin. Return overlap, neutral electron count and
 !> initial Fock in Eh. This is not a physical density evaluation.
-subroutine initial_fock(env,state,s,neutral,fock)
+subroutine initial_fock(env,state,s,neutral,fock,profile)
    type(TEnvironment), intent(inout) :: env
    type(fixed_geometry), intent(in) :: state
    real(wp), allocatable, intent(out) :: s(:,:),fock(:,:)
    real(wp), intent(out) :: neutral
+   type(profile_context), optional, target, intent(inout) :: profile
+   type(profile_scope) :: scope
    real(wp), allocatable :: zero(:,:),f(:,:,:),pot(:)
    real(wp) :: e(7),ed(2)
    integer :: n,a,i,j,k
@@ -97,10 +110,14 @@ subroutine initial_fock(env,state,s,neutral,fock)
       zero=0.0_wp
       s=state%ints%s
       neutral=neutral_electrons(state)
+      call profile_start(profile,scope,'fixed.initial_electrostatics')
       call electrostatic_terms(env,state%z,state%xyz,state%scale,b,state%ints,zero,zero,e,f,guess=state%eeq)
+      call profile_stop(scope)
       call env%check(failed)
       if (failed) return
+      call profile_start(profile,scope,'fixed.initial_revd4')
       call dispersion_terms(state%z,state%xyz,state%eeq,ed,pot)
+      call profile_stop(scope)
       fock=sum(state%h,dim=3)+sum(f(:,:,:6),dim=3)
       do i=1,n
          a=b%shell_atom(b%ao_shell(i))
@@ -117,12 +134,14 @@ end subroutine
 !> Slots 15:16 are the additional M derivatives of exchange and bond order.
 !> Terms: isotropic 1:4, repulsion, AES, spin, H0, anisotropy, ACP, revD4
 !> two-body and ATM, exchange, bond order. Core increment is not included.
-subroutine evaluate_fixed(env,state,p,m,e,f)
+subroutine evaluate_fixed(env,state,p,m,e,f,profile)
    type(TEnvironment), intent(inout) :: env
    type(fixed_geometry), intent(in) :: state
    real(wp), intent(in) :: p(:,:),m(:,:)
    real(wp), intent(out) :: e(14)
    real(wp), allocatable, intent(out) :: f(:,:,:)
+   type(profile_context), optional, target, intent(inout) :: profile
+   type(profile_scope) :: scope
    real(wp), allocatable :: qs(:),qa(:),pot(:),first(:,:,:),fp(:,:,:),fm(:,:,:)
    integer :: i,j,n,a,c
    logical :: failed
@@ -131,7 +150,9 @@ subroutine evaluate_fixed(env,state,p,m,e,f)
       return
    end if
    associate(b=>state%b,s=>state%ints%s)
+      call profile_start(profile,scope,'fixed.electrostatics')
       call electrostatic_terms(env,state%z,state%xyz,state%scale,b,state%ints,p,m,e(:7),first,qs,qa)
+      call profile_stop(scope)
       call env%check(failed)
       if (failed) return
       n=b%nao
@@ -142,7 +163,9 @@ subroutine evaluate_fixed(env,state,p,m,e,f)
       do i=8,10
          e(i)=sum(p*f(:,:,i))
       end do
+      call profile_start(profile,scope,'fixed.revd4')
       call dispersion_terms(state%z,state%xyz,qa,e(11:12),pot)
+      call profile_stop(scope)
       do i=1,n
          a=b%shell_atom(b%ao_shell(i))
          do j=1,n
@@ -151,7 +174,9 @@ subroutine evaluate_fixed(env,state,p,m,e,f)
          end do
       end do
       f(:,:,12)=0.0_wp
+      call profile_start(profile,scope,'fixed.exchange')
       call exchange_terms(state%z,state%xyz,b,s,qs,p,m,e(13:14),fp,fm)
+      call profile_stop(scope)
       f(:,:,13:14)=fp
       f(:,:,15:16)=fm
    end associate
