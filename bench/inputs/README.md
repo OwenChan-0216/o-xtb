@@ -10,6 +10,9 @@ arguments where needed; XYZ itself does not encode them.
   small task checks. The extended GFN-FF cases translate identical waters by
   4 Å along each axis on 4³ and 6³ grids (192 and 648 atoms). These isolated
   clusters are size probes, not liquid-water ensembles or periodic cells.
+- `methanol.xyz`: neutral singlet, copied from the CH3OH fixture in
+  `bench/tools/bench_gxtb_hessian.py`. This deliberately nonstationary geometry
+  exercises a primitive-screening boundary in the analytic Hessian tests.
 - `oxygen.xyz`: hand-authored O2, 1.210 Å bond. The neutral triplet uses two
   unpaired electrons (`--uhf 2`); the charged case uses charge +1 and one unpaired
   electron (`--chrg 1 --uhf 1`). Both exercise open-shell gradient calculations.

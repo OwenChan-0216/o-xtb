@@ -14,7 +14,17 @@ module xtb_gxtb_h0
       & pg_h0_shpoly2,pg_h0_kshell,h0_dip_scale,acp_n,acp_l,acp_exp,acp_level
    implicit none
    private
-   public :: one_electron,one_electron_tangent,h0_response,h0_mixed
+   public :: one_electron,one_electron_tangent,h0_response,h0_mixed,h0_stencil_cache
+   integer, parameter :: h0_stencil_cache_limit = 8*1024*1024
+   !> Four local nodes of the H0 overlap and its five partial derivatives.
+   type :: h0_stencil_cache
+      private
+      integer, allocatable :: z(:)
+      real(wp), allocatable :: xyz(:,:),q(:),bcn(:),dy(:,:),qy(:),by(:)
+      real(wp), allocatable :: values(:,:,:,:)
+      logical, allocatable :: pair_valid(:,:,:)
+      logical :: valid=.false.
+   end type
    !> Geometry derivatives of Tr(P H0), in Eh/bohr and Eh per CN or
    !> effective charge; aniso is the dipole potential in Eh/bohr.
    type :: h0_response
@@ -304,6 +314,21 @@ subroutine one_electron_tangent(env,z,xyz,cn,b,ints,dx,dcn,dqs,dqh,dints,dh,incl
    real(wp), intent(out) :: dh(:,:,:)
    logical, optional, intent(in) :: include_dipole
    real(wp), optional, intent(in) :: screen_xyz(3,b%nat)
+   call one_electron_tangent_impl(env,z,xyz,cn,b,ints,dx,dcn,dqs,dqh,dints,dh, &
+      & include_dipole=include_dipole,screen_xyz=screen_xyz)
+end subroutine one_electron_tangent
+
+subroutine one_electron_tangent_impl(env,z,xyz,cn,b,ints,dx,dcn,dqs,dqh,dints,dh,include_dipole,screen_xyz,cache,sample)
+   type(TEnvironment), intent(inout) :: env
+   integer, intent(in) :: z(:)
+   real(wp), intent(in) :: xyz(:,:),cn(:),dx(:,:),dcn(:),dqs(:),dqh(:)
+   type(gxtb_basis), intent(in) :: b
+   type(gxtb_moments), intent(in) :: ints,dints
+   real(wp), intent(out) :: dh(:,:,:)
+   logical, optional, intent(in) :: include_dipole
+   real(wp), optional, intent(in) :: screen_xyz(3,b%nat)
+   type(h0_stencil_cache), optional, intent(inout) :: cache
+   integer, optional, intent(in) :: sample
    real(wp) :: screen_r2
    type(gxtb_cgto) :: proj
    real(wp) :: block(10,7,7),dr(10,7,7,3),di(10,7,7),dj(10,7,7)
@@ -367,7 +392,12 @@ subroutine one_electron_tangent(env,z,xyz,cn,b,ints,dx,dcn,dqs,dqh,dints,dh,incl
                pb=1+(2+0.0804696812_wp*r)*r/(radius(z(a))+radius(z(c)))*h0_shpoly2(z(c))*pg_h0_shpoly2(m+1)
                dpb=(2+2*0.0804696812_wp*r)/(radius(z(a))+radius(z(c)))*h0_shpoly2(z(c))*pg_h0_shpoly2(m+1)*drad
                ks=0.5_wp*(pg_h0_kshell(l+1)+pg_h0_kshell(m+1)); if(l+m==5)ks=1.5_wp*ks
-               call gxtb_shell_pair(env,b%h0(i),b%h0(j),-v,block,dr,di,dj,screen_r2)
+               if (present(cache).and.present(sample)) then
+                  call h0_cached_shell_pair(env,b%h0(i),b%h0(j),-v,screen_r2,i,j,u,w,ni,nj, &
+                     & sample,cache,block,dr,di,dj)
+               else
+                  call gxtb_shell_pair(env,b%h0(i),b%h0(j),-v,block,dr,di,dj,screen_r2)
+               end if
                call env%check(failed); if(failed)return
                raw(:ni,:nj)=block(1,:ni,:nj)
                draw(:ni,:nj)=di(1,:ni,:nj)*dqh(a)+dj(1,:ni,:nj)*dqh(c)
@@ -437,7 +467,7 @@ subroutine one_electron_tangent(env,z,xyz,cn,b,ints,dx,dcn,dqs,dqh,dints,dh,incl
          dh(w,u,:)=dh(u,w,:)
       end do
    end do
-end subroutine one_electron_tangent
+end subroutine one_electron_tangent_impl
 
 ! Directional derivative of angular bond scaling, in-place on the raw block.
 pure subroutine bond_directional(l,m,n,dn,k,s,ds)
@@ -475,16 +505,87 @@ pure subroutine bond_gradient(l,m,n,k,s,p,g)
       end do
    end do
 end subroutine
+
+!> A changed column invalidates all nodes. Ordinary CN and density affect
+!> the contraction but not these basis integrals. Limit payload to 8 MiB.
+subroutine h0_prepare_stencil_cache(cache,z,xyz,q,bcn,dy,qy,by,nao,nsh)
+   use, intrinsic :: iso_fortran_env, only : int64
+   type(h0_stencil_cache), intent(inout) :: cache
+   integer, intent(in) :: z(:)
+   real(wp), intent(in) :: xyz(:,:),q(:),bcn(:),dy(:,:),qy(:),by(:)
+   integer, intent(in) :: nao,nsh
+   integer :: stat
+   integer(int64) :: nbytes
+   logical :: same
+   same=cache%valid
+   if (same) then
+      same=size(cache%z)==size(z).and.size(cache%xyz,2)==size(xyz,2)
+      if (same) same=all(cache%z==z).and.all(cache%xyz==xyz).and.all(cache%q==q) &
+         & .and.all(cache%bcn==bcn).and.all(cache%dy==dy).and.all(cache%qy==qy).and.all(cache%by==by)
+   end if
+   if (same) return
+   cache=h0_stencil_cache()
+   nbytes=24_int64*nao*nao*(storage_size(0.0_wp)/8)+4_int64*nsh*nsh*(storage_size(.false.)/8) &
+      & +size(z,kind=int64)*(10*storage_size(0.0_wp)+storage_size(0))/8
+   if (nbytes>h0_stencil_cache_limit) return
+   allocate(cache%z(size(z)),cache%xyz(3,size(z)),cache%q(size(q)),cache%bcn(size(bcn)), &
+      & cache%dy(3,size(z)),cache%qy(size(qy)),cache%by(size(by)), &
+      & cache%values(nao,nao,6,4),cache%pair_valid(nsh,nsh,4),stat=stat)
+   if (stat/=0) then
+      cache=h0_stencil_cache()
+      return
+   end if
+   cache%pair_valid=.false.
+   cache%z=z; cache%xyz=xyz; cache%q=q; cache%bcn=bcn
+   cache%dy=dy; cache%qy=qy; cache%by=by
+   cache%valid=.true.
+end subroutine h0_prepare_stencil_cache
+
+subroutine h0_cached_shell_pair(env,si,sj,v,screen_r2,ishell,jshell,u,w,ni,nj, &
+      & sample,cache,block,dr,di,dj)
+   type(TEnvironment), intent(inout) :: env
+   type(gxtb_cgto), intent(in) :: si,sj
+   real(wp), intent(in) :: v(3),screen_r2
+   integer, intent(in) :: ishell,jshell,u,w,ni,nj,sample
+   type(h0_stencil_cache), intent(inout) :: cache
+   real(wp), intent(out) :: block(10,7,7),dr(10,7,7,3),di(10,7,7),dj(10,7,7)
+   logical :: failed
+   if (.not.cache%valid) then
+      call gxtb_shell_pair(env,si,sj,v,block,dr,di,dj,screen_r2)
+      return
+   end if
+   if (cache%pair_valid(ishell,jshell,sample)) then
+      block=0.0_wp; dr=0.0_wp; di=0.0_wp; dj=0.0_wp
+      block(1,:ni,:nj)=cache%values(u:u+ni-1,w:w+nj-1,1,sample)
+      dr(1,:ni,:nj,1)=cache%values(u:u+ni-1,w:w+nj-1,2,sample)
+      dr(1,:ni,:nj,2)=cache%values(u:u+ni-1,w:w+nj-1,3,sample)
+      dr(1,:ni,:nj,3)=cache%values(u:u+ni-1,w:w+nj-1,4,sample)
+      di(1,:ni,:nj)=cache%values(u:u+ni-1,w:w+nj-1,5,sample)
+      dj(1,:ni,:nj)=cache%values(u:u+ni-1,w:w+nj-1,6,sample)
+      return
+   end if
+   call gxtb_shell_pair(env,si,sj,v,block,dr,di,dj,screen_r2)
+   call env%check(failed); if (failed) return
+   cache%values(u:u+ni-1,w:w+nj-1,1,sample)=block(1,:ni,:nj)
+   cache%values(u:u+ni-1,w:w+nj-1,2,sample)=dr(1,:ni,:nj,1)
+   cache%values(u:u+ni-1,w:w+nj-1,3,sample)=dr(1,:ni,:nj,2)
+   cache%values(u:u+ni-1,w:w+nj-1,4,sample)=dr(1,:ni,:nj,3)
+   cache%values(u:u+ni-1,w:w+nj-1,5,sample)=di(1,:ni,:nj)
+   cache%values(u:u+ni-1,w:w+nj-1,6,sample)=dj(1,:ni,:nj)
+   cache%pair_valid(ishell,jshell,sample)=.true.
+end subroutine h0_cached_shell_pair
+
 !> Mixed directional derivative of Tr(P H0) and Tr(P ACP) in Eh. The
 !> density is fixed; four samples of the first tangent rebuild only the contracted basis
 !> and one-electron matrices, never an SCF state or a displaced geometry model.
-subroutine h0_mixed(env,z,xyz,q,bcn,cn,p,dx,dy,qx,qy,qxy,bx,by,bxy,cx,cy,cxy,e)
+subroutine h0_mixed(env,z,xyz,q,bcn,cn,p,dx,dy,qx,qy,qxy,bx,by,bxy,cx,cy,cxy,e,cache)
    use xtb_gxtb_basis, only : build_gxtb_basis
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),q(:),bcn(:),cn(:),p(:,:),dx(:,:),dy(:,:)
    real(wp), intent(in) :: qx(:),qy(:),qxy(:),bx(:),by(:),bxy(:),cx(:),cy(:),cxy(:)
    real(wp), intent(out) :: e(2)
+   type(h0_stencil_cache), optional, intent(inout) :: cache
    type(gxtb_basis) :: b
    type(gxtb_moments) :: no_moments
    real(wp), allocatable :: dh(:,:,:)
@@ -509,13 +610,15 @@ subroutine h0_mixed(env,z,xyz,q,bcn,cn,p,dx,dy,qx,qy,qxy,bx,by,bxy,cx,cy,cxy,e)
       if (size(p,1)/=b%nao) then
          call env%error('Density does not match H0 basis','h0_mixed'); return
       end if
+      if (i==1.and.present(cache)) call h0_prepare_stencil_cache(cache,z,xyz,q,bcn,dy,qy,by,b%nao,b%nsh)
       if (.not.allocated(dh)) allocate(dh(b%nao,b%nao,3))
       dxq=qx+offset(i)*step*qxy
       dxb=bx+offset(i)*step*bxy
       dxc=cx+offset(i)*step*cxy
-      call one_electron_tangent(env,z,xyz+offset(i)*step*dy,cn+offset(i)*step*cy,b, &
+      call one_electron_tangent_impl(env,z,xyz+offset(i)*step*dy,cn+offset(i)*step*cy,b, &
          & no_moments,dx,dxc,b%q_scf%dq*dxq+b%q_scf%dcn*dxb, &
-         & b%q_h0%dq*dxq+b%q_h0%dcn*dxb,no_moments,dh,include_dipole=.false.,screen_xyz=xyz)
+         & b%q_h0%dq*dxq+b%q_h0%dcn*dxb,no_moments,dh,include_dipole=.false.,screen_xyz=xyz, &
+         & cache=cache,sample=i)
       call env%check(failed)
       if (failed) return
       x(i,1)=sum(p*dh(:,:,1))

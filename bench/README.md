@@ -18,7 +18,8 @@ Suites are cumulative [manifests](manifests/). `quick` (default) runs five
 methods on water, two open-shell gradients and a short optimization. `standard`
 adds a 33-atom adduct, Taxol, native and Suite vibrations, a scan, ammonia
 PRFO/CI-NEB/IRC and an unsupported Hessian control. `extended` adds larger
-clusters, Taxol variants and periodic quartz including a refusal control.
+clusters, Taxol variants, a native analytic methanol Hessian and periodic
+quartz including a refusal control.
 See [input provenance](inputs/README.md). Repeat `--only ID` to select a
 subset within a suite. `--output` must not exist; default: `bench/results/<UTC>`.
 

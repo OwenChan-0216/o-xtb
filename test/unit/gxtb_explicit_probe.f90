@@ -6,7 +6,7 @@ program gxtb_explicit_probe
    use xtb_type_environment, only : TEnvironment,init
    use xtb_gxtb_fixed, only : fixed_geometry,prepare_fixed,evaluate_fixed,initial_fock
    use xtb_gxtb_gradient, only : gradient_functional
-   use xtb_gxtb_explicit, only : explicit_mixed,response_cross
+   use xtb_gxtb_explicit, only : explicit_mixed,response_cross,explicit_workspace
    use xtb_gxtb_tangent, only : fixed_tangent
    implicit none
    type(TEnvironment) :: env
@@ -36,8 +36,9 @@ contains
       integer, intent(in) :: z(:),ns
       real(wp), intent(in) :: xyz(:,:),charge
       type(fixed_geometry) :: state
+      type(explicit_workspace) :: cache
       integer :: nao,i,j,s
-      real(wp) :: core,dx(3,size(z)),dy(3,size(z)),terms(8),reverse(8),trans(8),fd(8)
+      real(wp) :: core,dx(3,size(z)),dy(3,size(z)),terms(8),reverse(8),trans(8),fd(8),dx2(3,size(z)),dy2(3,size(z))
       real(wp) :: table(9,4),h,gfd,shift(3),cross,oracle
       real(wp), allocatable :: density(:,:,:),weighted(:,:,:),a(:,:),p(:,:),m(:,:)
       real(wp), allocatable :: sx(:,:),parts(:,:,:),dp(:,:,:),dw(:,:,:),gp(:,:),gm(:,:)
@@ -70,6 +71,27 @@ contains
       call env%check(failed)
       call require(.not.failed.and.all(ieee_is_finite(terms)),'explicit mixed evaluation failed')
       if (failed) return
+      ! Exercise cache reuse and each input-dependent invalidation against the
+      ! uncached implementation in both spin layouts.
+      block
+         real(wp) :: moved(3,size(z))
+         call compare_cache(z,xyz,charge,density,weighted,dx,dy,cache,terms,'initial')
+         call compare_cache(z,xyz,charge,density,weighted,dx,dy,cache,terms,'reuse')
+         dx2=1.17_wp*dx
+         call compare_cache(z,xyz,charge,density,weighted,dx2,dy,cache,terms,'changed dx')
+         dy2=0.83_wp*dy
+         call compare_cache(z,xyz,charge,density,weighted,dx,dy2,cache,terms,'changed dy')
+         moved=xyz
+         moved(:,1)=moved(:,1)+[0.031_wp,-0.017_wp,0.023_wp]
+         call compare_cache(z,moved,charge,density,weighted,dx,dy2,cache,terms,'changed xyz')
+         call compare_cache(z,xyz,charge,density,weighted,dx,dy,cache,terms,'restore')
+         a=0._wp
+         do i=1,nao
+            a(i,i)=0.002_wp*real(i,wp)
+         end do
+         call compare_cache(z,xyz,charge,density+spread(a,3,ns),weighted,dx,dy,cache,terms,'changed density')
+         call compare_cache(z,xyz,charge,density,weighted,dy,dx,cache,terms,'swapped directions')
+      end block
       ! Remove h^2, h^4 and h^6 errors. Energy differences lose precision
       ! sooner than gradients; use a larger base displacement for them.
       do i=1,4
@@ -116,6 +138,25 @@ contains
          call bad%check(failed)
          call require(failed,'invalid explicit mixed direction was accepted')
       end block
+   end subroutine
+
+   subroutine compare_cache(z,xyz,charge,density,weighted,dx,dy,cache,reference,label)
+      integer, intent(in) :: z(:)
+      real(wp), intent(in) :: xyz(:,:),charge,density(:,:,:),weighted(:,:,:),dx(:,:),dy(:,:),reference(8)
+      type(explicit_workspace), intent(inout) :: cache
+      character(*), intent(in) :: label
+      real(wp) :: uncached(8),cached(8)
+      logical :: failed
+      call explicit_mixed(env,z,xyz,charge,density,weighted,dx,dy,uncached)
+      call env%check(failed)
+      call require(.not.failed.and.all(ieee_is_finite(uncached)),label//': uncached evaluation failed')
+      if (failed) return
+      call explicit_mixed(env,z,xyz,charge,density,weighted,dx,dy,cached,cache=cache)
+      call env%check(failed)
+      call require(.not.failed.and.all(ieee_is_finite(cached)),label//': cached evaluation failed')
+      if (failed) return
+      call require(maxval(abs(cached-uncached))<1.e-12_wp,label//': cached terms differ from uncached')
+      if (label=='reuse') call require(maxval(abs(cached-reference))<1.e-12_wp,'cache reuse changed terms')
    end subroutine
 
    subroutine gradient_fd(z,xyz,charge,density,weighted,dx,dy,h,value)

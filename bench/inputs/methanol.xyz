@@ -1,0 +1,8 @@
+6
+Methanol; benchmark geometry from bench_gxtb_hessian.py, Angstrom
+C -.714 0 0
+O .714 0 0
+H -1.08 1.03 0
+H -1.08 -.515 .89
+H -1.08 -.515 -.89
+H 1.02 .91 0

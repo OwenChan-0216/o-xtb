@@ -10,6 +10,19 @@ module xtb_gxtb_matrices
    implicit none
    private
    public :: gxtb_moments, build_gxtb_moments, moments_tangent, moments_mixed
+   public :: moment_stencil_cache
+
+   !> Cached shell-pair derivatives for four mixed-stencil nodes. One cache is
+   !> limited to 16 MiB and lives for one Hessian column.
+   type :: moment_stencil_cache
+      private
+      integer, allocatable :: z(:)
+      real(wp), allocatable :: xyz(:,:), q(:), bcn(:), dy(:,:), qy(:), by(:)
+      real(wp), allocatable :: dr(:,:,:,:,:), dqi(:,:,:,:), dqj(:,:,:,:)
+      logical, allocatable :: valid(:,:,:)
+      integer :: nshell = 0, nao = 0
+      logical :: initialized = .false.
+   end type
 
    !> SCF overlap (dimensionless), dipoles (bohr) and traceless quadrupoles
    !> (bohr^2, xx xy yy xz yz zz). The first AO determines the moment origin.
@@ -91,6 +104,18 @@ subroutine moments_tangent(env,basis,xyz,dx,dqeff,dints,screen_xyz)
    real(wp), intent(in) :: xyz(:,:),dx(:,:),dqeff(:)
    type(gxtb_moments), intent(out) :: dints
    real(wp), optional, intent(in) :: screen_xyz(3,basis%nat)
+
+   call moments_tangent_impl(env,basis,xyz,dx,dqeff,dints,screen_xyz)
+end subroutine moments_tangent
+
+subroutine moments_tangent_impl(env,basis,xyz,dx,dqeff,dints,screen_xyz,cache,node)
+   type(TEnvironment), intent(inout) :: env
+   type(gxtb_basis), intent(in) :: basis
+   real(wp), intent(in) :: xyz(:,:),dx(:,:),dqeff(:)
+   type(gxtb_moments), intent(out) :: dints
+   real(wp), optional, intent(in) :: screen_xyz(3,basis%nat)
+   type(moment_stencil_cache), optional, intent(inout) :: cache
+   integer, optional, intent(in) :: node
    real(wp) :: screen_r2
    integer :: i,j,a,b,ia,ib,ni,nj,k,n,stat
    real(wp) :: vec(3),block(10,7,7),dr(10,7,7,3),dqi(10,7,7),dqj(10,7,7)
@@ -123,9 +148,25 @@ subroutine moments_tangent(env,basis,xyz,dx,dqeff,dints,screen_xyz)
             do i=basis%first_shell(a),basis%first_shell(a+1)-1
                ia=basis%first_ao(i)
                ni=basis%first_ao(i+1)-ia
-               call gxtb_shell_pair(env,basis%scf(i),basis%scf(j),vec,block,dr,dqi,dqj,screen_r2)
-               call env%check(failed)
-               if (failed) return
+               if (present(cache) .and. present(node)) then
+                  if (cache%valid(i,j,node)) then
+                     dr(:,:ni,:nj,:)=cache%dr(:,ia:ia+ni-1,ib:ib+nj-1,:,node)
+                     dqi(:,:ni,:nj)=cache%dqi(:,ia:ia+ni-1,ib:ib+nj-1,node)
+                     dqj(:,:ni,:nj)=cache%dqj(:,ia:ia+ni-1,ib:ib+nj-1,node)
+                  else
+                     call gxtb_shell_pair(env,basis%scf(i),basis%scf(j),vec,block,dr,dqi,dqj,screen_r2)
+                     call env%check(failed)
+                     if (failed) return
+                     cache%dr(:,ia:ia+ni-1,ib:ib+nj-1,:,node)=dr(:,:ni,:nj,:)
+                     cache%dqi(:,ia:ia+ni-1,ib:ib+nj-1,node)=dqi(:,:ni,:nj)
+                     cache%dqj(:,ia:ia+ni-1,ib:ib+nj-1,node)=dqj(:,:ni,:nj)
+                     cache%valid(i,j,node)=.true.
+                  end if
+               else
+                  call gxtb_shell_pair(env,basis%scf(i),basis%scf(j),vec,block,dr,dqi,dqj,screen_r2)
+                  call env%check(failed)
+                  if (failed) return
+               end if
                dints%s(ia:ia+ni-1,ib:ib+nj-1)= &
                   & dr(1,:ni,:nj,1)*(dx(1,a)-dx(1,b)) &
                   & +dr(1,:ni,:nj,2)*(dx(2,a)-dx(2,b)) &
@@ -150,23 +191,24 @@ subroutine moments_tangent(env,basis,xyz,dx,dqeff,dints,screen_xyz)
       end do
    end do
    call average_overlap(dints%s)
-end subroutine moments_tangent
+end subroutine moments_tangent_impl
 
 !> Mixed directional derivative of the AO moments with respect to two
 !> geometry/EEQ-basis directions. The four-point stencil differentiates only
 !> the shell-local first tangent; no electronic-structure calculation is used.
-subroutine moments_mixed(env,z,xyz,q,bcn,dx,dy,qx,qy,qxy,bx,by,bxy,out)
+subroutine moments_mixed(env,z,xyz,q,bcn,dx,dy,qx,qy,qxy,bx,by,bxy,out,cache)
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),q(:),bcn(:),dx(:,:),dy(:,:)
    real(wp), intent(in) :: qx(:),qy(:),qxy(:),bx(:),by(:),bxy(:)
    type(gxtb_moments), intent(out) :: out
+   type(moment_stencil_cache), optional, intent(inout) :: cache
    type(gxtb_basis) :: basis
    type(gxtb_moments) :: tangent
    integer, parameter :: offset(4)=[-2,-1,1,2]
    real(wp) :: t,h,dqeff(size(z))
    integer :: j,stat
-   logical :: failed
+   logical :: failed, use_cache
 
    if (size(z)==0 .or. any(shape(xyz)/=[3,size(z)]) .or. any(shape(dx)/=[3,size(z)]) &
       & .or. any(shape(dy)/=[3,size(z)]) .or. size(q)/=size(z) .or. size(bcn)/=size(z) &
@@ -176,9 +218,12 @@ subroutine moments_mixed(env,z,xyz,q,bcn,dx,dy,qx,qy,qxy,bx,by,bxy,out)
       return
    end if
    h=2.e-4_wp/max(1._wp,maxval(abs(dy)))
+   use_cache=.false.
    call build_gxtb_basis(env,z,q-2.0_wp*h*qy,bcn-2.0_wp*h*by,basis)
    call env%check(failed)
    if (failed) return
+   if (present(cache)) use_cache=prepare_moment_cache(cache,z,xyz,q,bcn,dy,qy,by, &
+      & size(basis%scf),basis%nao)
    allocate(out%s(basis%nao,basis%nao),out%dipole(basis%nao,basis%nao,3), &
       & out%quadrupole(basis%nao,basis%nao,6),stat=stat)
    if (stat/=0) then
@@ -196,7 +241,12 @@ subroutine moments_mixed(env,z,xyz,q,bcn,dx,dy,qx,qy,qxy,bx,by,bxy,out)
          if (failed) return
       end if
       dqeff=basis%q_scf%dq*(qx+t*qxy)+basis%q_scf%dcn*(bx+t*bxy)
-      call moments_tangent(env,basis,xyz+t*dy,dx,dqeff,tangent,screen_xyz=xyz)
+      if (use_cache) then
+         call moments_tangent_impl(env,basis,xyz+t*dy,dx,dqeff,tangent,screen_xyz=xyz, &
+            & cache=cache,node=j)
+      else
+         call moments_tangent(env,basis,xyz+t*dy,dx,dqeff,tangent,screen_xyz=xyz)
+      end if
       call env%check(failed)
       if (failed) return
       select case(j)
@@ -222,6 +272,62 @@ subroutine moments_mixed(env,z,xyz,q,bcn,dx,dy,qx,qy,qxy,bx,by,bxy,out)
    out%dipole=out%dipole/(12.0_wp*h)
    out%quadrupole=out%quadrupole/(12.0_wp*h)
 end subroutine moments_mixed
+
+!> Exact key for the four displaced bases and central screening geometry.
+logical function prepare_moment_cache(cache,z,xyz,q,bcn,dy,qy,by,nshell,nao) result(ok)
+   use, intrinsic :: iso_fortran_env, only : int64
+   type(moment_stencil_cache), intent(inout) :: cache
+   integer, intent(in) :: z(:), nshell, nao
+   real(wp), intent(in) :: xyz(:,:),q(:),bcn(:),dy(:,:),qy(:),by(:)
+   integer :: stat
+
+   integer(int64) :: nbytes
+   ok=.false.
+   ! Four nodes, ten components, five derivatives, plus validity flags and key.
+   nbytes=200_int64*nao*nao*(storage_size(0.0_wp)/8)+4_int64*nshell*nshell*(storage_size(.false.)/8) &
+      & +size(z,kind=int64)*(10*storage_size(0.0_wp)+storage_size(0))/8
+   if (nbytes>16*1024*1024) then
+      call clear_moment_cache(cache)
+      return
+   end if
+   if (cache%initialized) then
+      ok=size(cache%z)==size(z).and.cache%nshell==nshell.and.cache%nao==nao
+      if (ok) ok=all(cache%z==z).and.all(cache%xyz==xyz).and.all(cache%q==q) &
+         & .and.all(cache%bcn==bcn).and.all(cache%dy==dy).and.all(cache%qy==qy).and.all(cache%by==by)
+      if (ok) return
+   end if
+   call clear_moment_cache(cache)
+   allocate(cache%z(size(z)),cache%xyz(3,size(z)),cache%q(size(z)), &
+      & cache%bcn(size(z)),cache%dy(3,size(z)),cache%qy(size(z)),cache%by(size(z)),stat=stat)
+   if (stat/=0) then
+      call clear_moment_cache(cache)
+      return
+   end if
+   allocate(cache%dr(10,nao,nao,3,4),cache%dqi(10,nao,nao,4), &
+      & cache%dqj(10,nao,nao,4),cache%valid(nshell,nshell,4),stat=stat)
+   if (stat/=0) then
+      call clear_moment_cache(cache)
+      return
+   end if
+   cache%z=z
+   cache%xyz=xyz
+   cache%q=q
+   cache%bcn=bcn
+   cache%dy=dy
+   cache%qy=qy
+   cache%by=by
+   cache%valid=.false.
+   cache%nshell=nshell
+   cache%nao=nao
+   cache%initialized=.true.
+   ok=.true.
+end function prepare_moment_cache
+
+!> Release all cached arrays after an input change or allocation failure.
+pure subroutine clear_moment_cache(cache)
+   type(moment_stencil_cache), intent(inout) :: cache
+   cache=moment_stencil_cache()
+end subroutine clear_moment_cache
 
 pure subroutine average_overlap(s)
    real(wp), intent(inout) :: s(:,:)

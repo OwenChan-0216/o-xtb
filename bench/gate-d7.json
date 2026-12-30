@@ -1,0 +1,9 @@
+{
+  "objective": "D7: reduce cold native analytic Hessian time at unchanged accuracy on both registered geometries",
+  "targets": ["water-gxtb-native-analytic", "methanol-gxtb-native-analytic"],
+  "risk": "complex",
+  "minimum_pct": 10,
+  "memory_limit_pct": 5,
+  "runs": 7,
+  "warmup": 1
+}

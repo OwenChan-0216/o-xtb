@@ -338,8 +338,24 @@ Errors leave `converged` false and the result arrays unallocated.
 
 The implementation solves one column per Cartesian coordinate and retains
 three electronic responses at a time. It evaluates every ordered pair of
-coordinates, rebuilding local intermediates; bounded AO storage does not
-imply a speedup over numerical Hessians. The `gxtb-analytic_hessian` probe
+coordinates. The electronic contraction shares each row tangent across three
+columns. In a separate column traversal, the explicit part reuses shell-pair
+integral derivatives at the four local stencil nodes for all row directions.
+This improves the analytic path, not the default numerical Hessian.
+
+`explicit_mixed` accepts a caller-owned optional `explicit_workspace`.
+Without it the routine recomputes each shell pair. With it, exact keys cover
+atomic numbers, central coordinates, EEQ charges and basis CN, and their
+column-direction perturbations. Screening uses the central geometry. The
+row-direction and mixed charge/CN factors, density contractions, ACP and
+electronic response are **not** memoized. No symmetry substitution is made.
+One column owns at most 16 MiB of moment and 8 MiB of H0 cache payload;
+if a cache would exceed its budget or allocation fails, that group computes
+the same integrals directly. These caps exclude descriptors and non-cache
+storage. The local four-point formulas and their steps are unchanged.
+
+The `gxtb-explicit` probe compares all eight contributions with and without
+reuse, including changes of direction, geometry and density. The `gxtb-analytic_hessian` probe
 checks every column against extrapolated, independently reconverged cold
 SCFs, including thermal and open-shell cases, and tests translation,
 asymmetry, failed solves and stale references.

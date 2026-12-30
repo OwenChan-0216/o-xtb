@@ -10,16 +10,25 @@ module xtb_gxtb_explicit
    use xtb_gxtb_v201, only : h0_dip_scale
    use xtb_gxtb_geometry, only : gxtb_geometry,prepare_gxtb_geometry,geometry_tangent,geometry_mixed
    use xtb_gxtb_basis, only : gxtb_basis,build_gxtb_basis
-   use xtb_gxtb_matrices, only : gxtb_moments,build_gxtb_moments,moments_tangent,moments_mixed
+   use xtb_gxtb_matrices, only : gxtb_moments,build_gxtb_moments,moments_tangent,moments_mixed, &
+      & moment_stencil_cache
    use xtb_gxtb_electrostatics, only : moment_state,electrostatic_terms,electrostatic_tangent, &
       & fixed_moment_mixed,pair_radius
-   use xtb_gxtb_h0, only : h0_mixed
+   use xtb_gxtb_h0, only : h0_mixed,h0_stencil_cache
    use xtb_gxtb_exchange, only : exchange_mixed
    use xtb_gxtb_revd4, only : dispersion_mixed
    use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop
    implicit none
    private
-   public :: explicit_mixed,response_cross
+   public :: explicit_mixed,response_cross,explicit_workspace
+
+   !> Integral data at the four local stencil nodes for a single y direction.
+   !> No density, response or contracted curvature is shared between calls.
+   type :: explicit_workspace
+      private
+      type(moment_stencil_cache) :: moments
+      type(h0_stencil_cache) :: h0
+   end type
 contains
 
 !> Electronic cross contribution in Eh: Tr(F^x P^y) - Tr(S^x W^y).
@@ -45,12 +54,13 @@ end subroutine
 !> Fixed-P,W mixed derivative (Eh/bohr**2 for Cartesian unit vectors).
 !> Order: electrostatics, dipole anisotropy, H0, ACP, exchange, bond order,
 !> revD4 including ATM, negative energy-weighted overlap (Pulay).
-subroutine explicit_mixed(env,z,xyz,charge,density,weighted,dx,dy,terms,profile)
+subroutine explicit_mixed(env,z,xyz,charge,density,weighted,dx,dy,terms,profile,cache)
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),charge,density(:,:,:),weighted(:,:,:),dx(:,:),dy(:,:)
    real(wp), intent(out) :: terms(8)
    type(profile_context), optional, target, intent(inout) :: profile
+   type(explicit_workspace), optional, intent(inout) :: cache
    type(profile_scope) :: scope,scope_total,moments
    type(gxtb_geometry) :: g
    type(gxtb_basis) :: b
@@ -107,7 +117,11 @@ subroutine explicit_mixed(env,z,xyz,charge,density,weighted,dx,dy,terms,profile)
    call env%check(failed); if (failed) return
    call profile_stop(moments)
    call profile_start(profile,moments,'explicit.moments_mixed')
-   call moments_mixed(env,z,xyz,g%q,g%basis_cn,dx,dy,qx,qy,qxy,ux,uy,uxy,xy)
+   if (present(cache)) then
+      call moments_mixed(env,z,xyz,g%q,g%basis_cn,dx,dy,qx,qy,qxy,ux,uy,uxy,xy,cache%moments)
+   else
+      call moments_mixed(env,z,xyz,g%q,g%basis_cn,dx,dy,qx,qy,qxy,ux,uy,uxy,xy)
+   end if
    call profile_stop(moments)
    call env%check(failed); if (failed) return
    call profile_stop(scope)
@@ -132,7 +146,11 @@ subroutine explicit_mixed(env,z,xyz,charge,density,weighted,dx,dy,terms,profile)
    v(2)=anisotropy(z,xyz,dx,dy,st%dip,bx%dip,by%dip,bxy%dip)
    call profile_stop(scope)
    call profile_start(profile,scope,'explicit.h0_acp_group')
-   call h0_mixed(env,z,xyz,g%q,g%basis_cn,g%cn,p,dx,dy,qx,qy,qxy,ux,uy,uxy,cx,cy,cxy,v(3:4))
+   if (present(cache)) then
+      call h0_mixed(env,z,xyz,g%q,g%basis_cn,g%cn,p,dx,dy,qx,qy,qxy,ux,uy,uxy,cx,cy,cxy,v(3:4),cache%h0)
+   else
+      call h0_mixed(env,z,xyz,g%q,g%basis_cn,g%cn,p,dx,dy,qx,qy,qxy,ux,uy,uxy,cx,cy,cxy,v(3:4))
+   end if
    call env%check(failed); if (failed) return
    call profile_stop(scope)
    call profile_start(profile,scope,'explicit.exchange_bond_order_group')

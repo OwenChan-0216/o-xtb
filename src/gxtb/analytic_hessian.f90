@@ -11,7 +11,7 @@ module xtb_gxtb_analytic_hessian
    use xtb_gxtb_scf, only : scf_result,validate_response_reference
    use xtb_gxtb_tangent, only : tangent_geometry,prepare_tangent,apply_tangent
    use xtb_gxtb_response, only : response_result,solve_gxtb_response
-   use xtb_gxtb_explicit, only : explicit_mixed,response_cross
+   use xtb_gxtb_explicit, only : explicit_mixed,response_cross,explicit_workspace
    use xtb_gxtb_dipole_response, only : dipole_response
    use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop,profile_count
    implicit none
@@ -112,16 +112,28 @@ subroutine run_gxtb_analytic_hessian(env,ref,result,tol,max_iter,profile)
             call env%check(failed); if (failed) return
             do j=1,3
                k=3*(a-1)+j
-               dy=0._wp; dy(j,a)=1._wp
                call profile_start(profile,scope,'analytic.response_cross')
                call response_cross(env,parts,sx,response(j)%dp,response(j)%dw,cross(i,k))
                call profile_stop(scope)
                call env%check(failed); if (failed) return
-               call explicit_mixed(env,z,xyz,ref%charge,ref%density,w,dx,dy,terms,profile)
-               call profile_count(profile,'ordered_pairs',1)
-               call env%check(failed); if (failed) return
-               fixed(i,k)=sum(terms)
             end do
+         end do
+         ! Traverse explicit curvature by column, separately from the response
+         ! contraction. Reuse the four displaced integral sets for all rows;
+         ! release the workspace before starting the next direction.
+         do j=1,3
+            block
+               type(explicit_workspace) :: column
+               k=3*(a-1)+j
+               dy=0._wp; dy(j,a)=1._wp
+               do i=1,n3
+                  dx=0._wp; dx(mod(i-1,3)+1,(i-1)/3+1)=1._wp
+                  call explicit_mixed(env,z,xyz,ref%charge,ref%density,w,dx,dy,terms,profile,column)
+                  call profile_count(profile,'ordered_pairs',1)
+                  call env%check(failed); if (failed) return
+                  fixed(i,k)=sum(terms)
+               end do
+            end block
          end do
       end do
    end associate
