@@ -183,6 +183,8 @@ python3 bench/tools/test_resource_study.py "$b"
 ## Scientific and performance decision gate
 
 [Decision record, budgets and rollback criteria](performance-decisions.md).
+[D0: GFN1/2 SCC column counts and three negative experiments](d0-scc.md)
+uses `gate-d0.json` for the 33-atom adduct and 113-atom Taxol.
 `tools/decision_gate.py` runs a predeclared set of positive cases, checks all
 scientific observations before estimating any benefit, and accounts for paired
 wall times and peak RSS. `gate-control.json` is a two-size A/A control.

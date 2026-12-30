@@ -55,7 +55,16 @@ def validate(p, method, periodic=False):
         required.update({'scc.integrals', 'scc.solver_initialization', 'scc.loop', 'scc.gradient',
                          'scc.virtual_backtransform', 'scc.gradient.density_and_integrals'})
         history = p['scf_history']
-        count = p['counters'].get('scc.iterations', 0)
+        counters = p['counters']
+        count = counters.get('scc.iterations', 0)
+        n = counters['nao']
+        occupied = counters['scc.occupied_columns']
+        final = counters['scc.final_occupied_columns']
+        virtual = counters['scc.virtual_columns']
+        if not (counters['scc.spectrum_columns'] == n * count and
+                0 < final < n and final + virtual == n and
+                count - 1 <= occupied - final <= (count - 1) * n):
+            raise AssertionError(f'{method}: inconsistent SCC column counts')
         if not history or len(history) != count:
             raise AssertionError('incomplete SCC history')
         for i, row in enumerate(history, 1):
@@ -125,6 +134,14 @@ def check(args, method, path, spin):
     if de > 1e-10 or dg > 1e-10:
         raise AssertionError(f'{method} {path.name}: delta energy {de}, max gradient delta {dg}')
     sections = validate(data, method, path.suffix == '.coord')
+    # Large-gap water and triplet O2 have a fixed occupied width. Don't infer
+    # this for arbitrary geometries or for a thermally broadened frontier.
+    if method in ('gfn1', 'gfn2') and path.name in ('water.xyz', 'oxygen.xyz'):
+        c = data['counters']
+        width = 4 if path.name == 'water.xyz' else 7
+        if (c['scc.final_occupied_columns'] != width or
+                c['scc.occupied_columns'] != width * c['scc.iterations']):
+            raise AssertionError(f'{method} {path.name}: wrong occupied width')
     print(f'{method} {path.name} uhf={spin}: dE={de:.2e} dG={dg:.2e} sections={len(sections)}', flush=True)
 
 

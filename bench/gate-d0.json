@@ -1,0 +1,9 @@
+{
+  "objective": "D0: shared GFN1/2 SCC solve or backtransform change at unchanged scientific settings, both sizes per method",
+  "targets": ["adduct-gfn2-sp", "taxol-gfn2-sp", "adduct-gfn1-sp", "taxol-gfn1-sp"],
+  "risk": "complex",
+  "minimum_pct": 10,
+  "memory_limit_pct": 5,
+  "runs": 9,
+  "warmup": 1
+}

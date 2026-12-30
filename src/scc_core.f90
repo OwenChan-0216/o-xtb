@@ -434,6 +434,7 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
 !  Iteration entry point
    scc_iterator: do iter = 1, thisiter
    call profile_count(profile, 'scc.iterations', 1)
+   if (present(profile)) call profile_count(profile, 'scc.spectrum_columns', ndim)
    call profile_start(profile, iteration_scope, 'scc.iteration')
 
    ! set up ES potential
@@ -524,6 +525,7 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
    if (m_occ > 0) then
       call profile_start(profile, stage_scope, 'scc.backtransform')
       call solver%fact_backtransform(env, H, C_occ, 1, m_occ)
+      if (present(profile)) call profile_count(profile, 'scc.occupied_columns', m_occ)
       call profile_stop(stage_scope)
       call env%check(fail)
       if (fail) then
@@ -653,6 +655,7 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
       if (m_occ < ndim) then
          call profile_start(profile, stage_scope, 'scc.virtual_backtransform')
          call solver%fact_backtransform(env, H, C_occ, m_occ + 1, ndim)
+         if (present(profile)) call profile_count(profile, 'scc.virtual_columns', ndim - m_occ)
          call profile_stop(stage_scope)
          call env%check(fail)
          if (fail) then
@@ -660,6 +663,9 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
             return
          end if
       end if
+      ! Count the actual final split, not the nominal electron count: smearing
+      ! can change the occupied width between iterations.
+      if (present(profile)) call profile_count(profile, 'scc.final_occupied_columns', m_occ)
       H = C_occ
    end if
 

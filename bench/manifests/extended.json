@@ -2,6 +2,7 @@
   {"id":"methanol-gxtb-native-analytic","method":"gxtb","task":"hess","input":"bench/inputs/methanol.xyz","args":["--hess","--hess-source","analytic"]},
   {"id":"taxol-gfnff-sp-scale","method":"gfnff","task":"sp","input":"assets/inputs/xyz/taxol.xyz","args":["--sp"]},
   {"id":"taxol-gfn0-sp","method":"gfn0","task":"sp","input":"assets/inputs/xyz/taxol.xyz","args":["--sp"]},
+  {"id":"adduct-gfn1-sp","method":"gfn1","task":"sp","input":"examples/structures/anthracene_maleic_anhydride/product.xyz","args":["--sp"]},
   {"id":"taxol-gfn1-sp","method":"gfn1","task":"sp","input":"assets/inputs/xyz/taxol.xyz","args":["--sp"]},
   {"id":"water-grid-192-gfnff","method":"gfnff","task":"sp","input":"bench/inputs/water.xyz","grid":4,"args":["--sp"]},
   {"id":"water-grid-648-gfnff","method":"gfnff","task":"sp","input":"bench/inputs/water.xyz","grid":6,"args":["--sp"]},
