@@ -100,6 +100,38 @@ work counts and failure paths. `--quick` uses water only. With repeated pairs
 it discards one warmup pair and alternates order. Do not interpret a negative
 measured overhead as a speedup. No timing value gates a test.
 
+## Opt-in native GFN phase profiling
+
+`oxtb-gfn-profile` is a separate, non-installed developer target. It runs a
+single cold energy **and gradient** evaluation with the native GFN defaults,
+not the full property/printing pipeline. The ordinary CLI has no new flags.
+See [phase definitions and measurements](gfn-profile.md).
+
+```sh
+cmake --build build --target oxtb oxtb-gfn-profile
+python3 bench/tools/test_gfn_profile.py build/oxtb-gfn-profile build/oxtb --large
+root=$PWD
+work=$(mktemp -d)
+(cd "$work" && OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  XTBPATH="$root" "$root/build/oxtb-gfn-profile" \
+  "$root/assets/inputs/xyz/taxol.xyz" gfn2 0 on)
+```
+
+Arguments: `INPUT METHOD UHF on|off`. Use neutral XYZ (Å) or `.coord`
+(Turbomole) input. Methods `gfn1` and `gfn2` accept a compatible unpaired
+count for molecules; `gfn0` and `gfnff` require 0 in this probe and also
+support 3D periodic input. Run each job in a fresh directory. `result.dat`
+contains energy (Eh), then gradient (Eh/bohr, xyz per atom). `on` adds
+`profile.json` with the same timing convention as the g-xTB probe. Check
+process status and `success` before using any results. For SCC methods the
+history energy is **electronic**, not the final total energy; the residual is
+the RMS mixer residual. GFN0 and GFN-FF do not run SCC.
+
+The Python check compares every component against `--grad --norestart --ljson`,
+checks timing-on versus timing-off identity, section counts, PBC and invalid
+inputs. `--large` adds Taxol. For a pre-change comparison pass the old `oxtb`
+as the second executable. No timings are release thresholds.
+
 ## Specialized benchmarks
 
 `test/` checks numerical results. `bench/tools/bench_landscape.py` measures

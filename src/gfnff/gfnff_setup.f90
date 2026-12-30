@@ -2,6 +2,8 @@
 !
 ! Copyright (C) 2019-2020 Stefan Grimme
 !
+! Modified by the o-xtb landscape task suite, 2026.
+!
 ! xtb is free software: you can redistribute it and/or modify it under
 ! the terms of the GNU Lesser General Public License as published by
 ! the Free Software Foundation, either version 3 of the License, or
@@ -20,6 +22,7 @@ module xtb_gfnff_setup
   use xtb_gfnff_data, only : TGFFData
   use xtb_gfnff_topology, only : TGFFTopology
   use xtb_gfnff_generator, only : TGFFGenerator
+  use xtb_gxtb_profile, only : profile_context, profile_scope, profile_start, profile_stop
   use xtb_gfnff_neighbor
   implicit none
   character(len=*), parameter :: source = 'gfnff_setup'
@@ -28,7 +31,8 @@ module xtb_gfnff_setup
 
 contains
 
-subroutine gfnff_setup(env,verbose,restart,mol,gen,param,topo,neigh,accuracy,efield,version,print_setup,write_topology)
+subroutine gfnff_setup(env,verbose,restart,mol,gen,param,topo,neigh,accuracy,efield, &
+    & version,print_setup,write_topology,profile)
   use xtb_restart
   use xtb_type_environment, only : TEnvironment
   use xtb_type_molecule, only : TMolecule
@@ -46,6 +50,8 @@ subroutine gfnff_setup(env,verbose,restart,mol,gen,param,topo,neigh,accuracy,efi
   logical,intent(in) :: verbose
   logical,intent(in), optional :: print_setup
   logical,intent(in), optional :: write_topology
+  !> Borrowed profiling context; absent disables timing.
+  type(profile_context), target, intent(inout), optional :: profile
   real(wp),intent(in) :: accuracy
   real(wp),intent(in) :: efield(3)
   type(TMolecule)  :: mol
@@ -56,13 +62,16 @@ subroutine gfnff_setup(env,verbose,restart,mol,gen,param,topo,neigh,accuracy,efi
   logical :: exitRun
   logical :: do_print
   logical :: do_write
+  type(profile_scope) :: scope
 
   do_print = .true.
   if (present(print_setup)) do_print = print_setup
   do_write = .true.
   if (present(write_topology)) do_write = write_topology
 
+  call profile_start(profile, scope, 'ff.topology.input')
   call gfnff_input(env, mol, topo, neigh, print_setup=do_print)
+  call profile_stop(scope)
   call env%check(exitRun)
   if (exitRun) then
      call env%error("Failed to prepare topology from geometry input", source)
@@ -83,7 +92,9 @@ subroutine gfnff_setup(env,verbose,restart,mol,gen,param,topo,neigh,accuracy,efi
      end if
   end if
 
+  call profile_start(profile, scope, 'ff.topology.generation_and_neighbors')
   call gfnff_ini(env,verbose,ini,mol,gen,param,topo,neigh,efield,accuracy,print_setup=do_print)
+  call profile_stop(scope)
 
   call env%check(exitRun)
   if (exitRun) then

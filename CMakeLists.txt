@@ -590,7 +590,8 @@ endif()
 # Opt-in profiling tools, never installed or built by default.
 add_executable(oxtb-profile EXCLUDE_FROM_ALL bench/tools/oxtb_profile.f90)
 add_executable(oxtb-profile-clock EXCLUDE_FROM_ALL bench/tools/profile_timer_test.f90)
-foreach(probe IN ITEMS oxtb-profile oxtb-profile-clock)
+add_executable(oxtb-gfn-profile EXCLUDE_FROM_ALL bench/tools/gfn_profile.f90)
+foreach(probe IN ITEMS oxtb-profile oxtb-profile-clock oxtb-gfn-profile)
    target_link_libraries(${probe} PRIVATE "lib-${PROJECT_NAME}-static")
 endforeach()
 

@@ -2,6 +2,8 @@
 !
 ! Copyright (C) 2019-2020 Stefan Grimme
 !
+! Modified by the o-xtb landscape task suite, 2026.
+!
 ! xtb is free software: you can redistribute it and/or modify it under
 ! the terms of the GNU Lesser General Public License as published by
 ! the Free Software Foundation, either version 3 of the License, or
@@ -129,7 +131,7 @@ contains
 !---------------------------------------------------
 
 subroutine gfnff_eg(env,mol,pr,n,ichrg,at,xyz,sigma,g,etot,res_gff, &
-      & param,topo,neigh,nlist,efield,solvation,update,version,accuracy,minpr)
+      & param,topo,neigh,nlist,efield,solvation,update,version,accuracy,minpr,profile)
 
    use xtb_mctc_accuracy, only : wp
    use xtb_gfnff_param, only : gffVersion, gfnff_thresholds
@@ -141,6 +143,7 @@ subroutine gfnff_eg(env,mol,pr,n,ichrg,at,xyz,sigma,g,etot,res_gff, &
    use xtb_type_param, only : dftd_parameter 
    use xtb_type_molecule, only : TMolecule
    use xtb_gfnff_neighbor, only: TNeigh
+   use xtb_gxtb_profile, only : profile_context, profile_scope, profile_start, profile_stop
    implicit none
 
    character(len=*), parameter :: source = 'gfnff_eg'
@@ -159,6 +162,8 @@ subroutine gfnff_eg(env,mol,pr,n,ichrg,at,xyz,sigma,g,etot,res_gff, &
    integer, intent(in) :: version
    real(wp), intent(in) :: accuracy
    logical, intent(in), optional :: minpr
+   !> Borrowed profiling context; absent disables timing.
+   type(profile_context), target, intent(inout), optional :: profile
 
    integer n
    integer ichrg
@@ -196,12 +201,14 @@ subroutine gfnff_eg(env,mol,pr,n,ichrg,at,xyz,sigma,g,etot,res_gff, &
    integer,allocatable :: d3list(:,:)
    real(wp),allocatable :: xtmp(:)
    type(tb_timer) :: timer
+   type(profile_scope) :: profile_region, profile_total
    real(wp) :: dispthr, cnthr, repthr, hbthr1, hbthr2
    real(wp), allocatable :: dist(:, :)
    real(wp) :: ds(3,3)
    real(wp) :: convF  !convergence factor alpha, aka ewald parameter 
    logical, allocatable :: considered_ABH(:,:,:)
    real(wp) :: mcf_ees, mcf_ehb, mcf_nrep, mcf_s8
+   call profile_start(profile, profile_total, 'ff.energy_gradient.total')
       if (version == gffVersion%mcgfnff2023) then
         mcf_nrep = 1.343608_wp        
         mcf_ees  = 0.800222_wp        
@@ -266,6 +273,7 @@ subroutine gfnff_eg(env,mol,pr,n,ichrg,at,xyz,sigma,g,etot,res_gff, &
    
    endif
 
+   call profile_start(profile, profile_region, 'ff.distance.dispersion_list')
    if (pr) call timer%measure(1,'distance/D3 list')
    nd3=0
    do i=1,n
@@ -303,11 +311,13 @@ subroutine gfnff_eg(env,mol,pr,n,ichrg,at,xyz,sigma,g,etot,res_gff, &
    endif
 
    if (pr) call timer%measure(1)
+   call profile_stop(profile_region)
 
    !----------!
    ! Setup HB !
    !----------!
 
+   call profile_start(profile, profile_region, 'ff.neighbor.hbond_setup')
    if (pr) call timer%measure(10,'HB/XB (incl list setup)')
    if (allocated(nlist%q)) then
       nlist%initialized = size(nlist%q) == n
@@ -332,6 +342,7 @@ subroutine gfnff_eg(env,mol,pr,n,ichrg,at,xyz,sigma,g,etot,res_gff, &
       call gfnff_hbset(n,at,xyz,topo,neigh,nlist,hbthr1,hbthr2)
    end if
    if (pr) call timer%measure(10)
+   call profile_stop(profile_region)
 
    !------------!
    ! Setup GBSA !
@@ -348,6 +359,7 @@ subroutine gfnff_eg(env,mol,pr,n,ichrg,at,xyz,sigma,g,etot,res_gff, &
    ! non-bonded !
    !------------!
 
+   call profile_start(profile, profile_region, 'ff.nonbonded.repulsion')
    if (pr) call timer%measure(2,'non bonded repulsion')
    !$omp parallel do default(none) reduction(+:erep, g, sigma) &
    !$omp shared(n, at, xyz, srab, sqrab, repthr, &
@@ -419,9 +431,12 @@ subroutine gfnff_eg(env,mol,pr,n,ichrg,at,xyz,sigma,g,etot,res_gff, &
    endif
 
    !------------------------------!
+   call profile_stop(profile_region)
+
    ! erf CN and gradient for disp !
    !------------------------------!
 
+   call profile_start(profile, profile_region, 'ff.dispersion.coordination')
    if (mol%boundaryCondition.eq.0) then
      if (pr) call timer%measure(3,'dCN')
      call gfnff_dlogcoord(n,at,xyz,srab,cn,dcn,cnthr,param) ! new erf used in GFN0
@@ -435,6 +450,9 @@ subroutine gfnff_eg(env,mol,pr,n,ichrg,at,xyz,sigma,g,etot,res_gff, &
      call getCoordinationNumber(mol, neigh%nTrans, neigh%transVec, 60.0_wp, 5, cn, dcndr, dcndL, param)   
      if (pr) call timer%measure(3)
    endif
+
+   call profile_stop(profile_region)
+   call profile_start(profile, profile_region, 'ff.electrostatics.charge_equilibration')
 
    !-----!
    ! EEQ !
@@ -453,6 +471,9 @@ subroutine gfnff_eg(env,mol,pr,n,ichrg,at,xyz,sigma,g,etot,res_gff, &
      ees = ees*mcf_ees 
      if (pr) call timer%measure(4)
    endif  
+
+   call profile_stop(profile_region)
+   call profile_start(profile, profile_region, 'ff.dispersion.d3')
 
    !--------!
    ! D3(BJ) !
@@ -477,6 +498,9 @@ subroutine gfnff_eg(env,mol,pr,n,ichrg,at,xyz,sigma,g,etot,res_gff, &
    endif
 
    !---------!
+   call profile_stop(profile_region)
+   call profile_start(profile, profile_region, 'ff.electrostatics.gradient')
+
    ! ES part !
    !---------!
 
@@ -553,6 +577,9 @@ else ! periodic case
 endif
 
    !-----------------!
+   call profile_stop(profile_region)
+   call profile_start(profile, profile_region, 'ff.bonded.bonds')
+
    ! SRB bonded part !
    !-----------------!
 
@@ -650,6 +677,8 @@ endif
    ! bend !
    !------!
 
+   call profile_stop(profile_region)
+   call profile_start(profile, profile_region, 'ff.bonded.bend_torsion')
    if (pr) call timer%measure(8,'bend and torsion')
    if(topo%nangl.gt.0)then
       !$omp parallel do default(none) reduction (+:eangl, g, sigma) &
@@ -717,6 +746,8 @@ endif
    ! BONDED ATM !
    !------------!
 
+   call profile_stop(profile_region)
+   call profile_start(profile, profile_region, 'ff.bonded.atm')
    if (pr) call timer%measure(9,'bonded ATM')
    if(topo%nbatm.gt.0) then
       !$omp parallel do default(none) reduction(+:ebatm, g, sigma) &
@@ -738,6 +769,8 @@ endif
       !$omp end parallel do
    endif
    if (pr) call timer%measure(9)
+   call profile_stop(profile_region)
+   call profile_start(profile, profile_region, 'ff.nonbonded.hb_xb')
 
    !-----!
    ! EHB !
@@ -863,6 +896,8 @@ endif
    if (pr) call timer%measure(10)
 
 
+   call profile_stop(profile_region)
+
    ! external stuff !
    if(sum(abs(efield)).gt.1d-6)then
       do i=1,n
@@ -949,6 +984,7 @@ endif
    res_gff%g_sasa  = gsasa
 
    call mctc_gemv(xyz, nlist%q, res_gff%dipole)
+   call profile_stop(profile_total)
 
 end subroutine gfnff_eg
 

@@ -2,6 +2,8 @@
 !
 ! Copyright (C) 2019-2020 Stefan Grimme
 !
+! Modified by the o-xtb landscape task suite, 2026.
+!
 ! xtb is free software: you can redistribute it and/or modify it under
 ! the terms of the GNU Lesser General Public License as published by
 ! the Free Software Foundation, either version 3 of the License, or
@@ -42,6 +44,7 @@ module xtb_gfnff_calculator
    use xtb_gfnff_neighbor
    use xtb_pbc_tools
    use xtb_propertyoutput, only: print_gbsa_info
+   use xtb_gxtb_profile, only : profile_context
    implicit none
    interface
       subroutine generate_wsc(mol,wsc)
@@ -61,6 +64,8 @@ module xtb_gfnff_calculator
       type(TGFFData) :: param
       type(TGFFGenerator) :: gen
       type(TGFFTopology) :: topo
+      !> Borrowed profiling context; the caller owns its lifetime.
+      type(profile_context), pointer :: profile => null()
       type(TNeigh) :: neigh
       logical :: update
       integer :: version
@@ -82,7 +87,7 @@ module xtb_gfnff_calculator
 contains
 
 
-subroutine newGFFCalculator(env, mol, calc, fname, restart, version, printlevel, write_topology)
+subroutine newGFFCalculator(env, mol, calc, fname, restart, version, printlevel, write_topology, profile)
    
    use xtb_gfnff_param
    use xtb_gfnff_setup, only : gfnff_setup
@@ -106,6 +111,8 @@ subroutine newGFFCalculator(env, mol, calc, fname, restart, version, printlevel,
    !> Write the topology file for a newly generated topology, default is true.
    !> The topology is always written when restart is requested.
    logical, intent(in), optional :: write_topology
+   !> Require a persistent pointer target; it must outlive this serial calculator.
+   type(profile_context), pointer, intent(in), optional :: profile
 
    integer :: ich
    logical :: exist, okbas
@@ -120,6 +127,8 @@ subroutine newGFFCalculator(env, mol, calc, fname, restart, version, printlevel,
 
    call calc%topo%zero
    calc%update = .true.
+   nullify(calc%profile)
+   if (present(profile)) calc%profile => profile
 
    ! global accuracy factor similar to acc in xtb used in SCF !
    calc%accuracy = 0.1_wp
@@ -150,7 +159,7 @@ subroutine newGFFCalculator(env, mol, calc, fname, restart, version, printlevel,
 
    call gfnff_setup(env, set%verbose, restart, mol, &
       & calc%gen, calc%param, calc%topo, calc%neigh, calc%accuracy, set%efield, calc%version, &
-      & print_setup=print_setup, write_topology=write_topology)
+      & print_setup=print_setup, write_topology=write_topology, profile=calc%profile)
 
    call env%check(exitRun)
    if (exitRun) then
@@ -256,7 +265,7 @@ subroutine singlepoint(self, env, mol, chk, printlevel, restart, &
 
    call gfnff_eg(env,mol,pr,mol%n,nint(mol%chrg),mol%at,mol%xyz,sigma, &
       & gradient,energy,results,self%param,self%topo,self%neigh,chk%nlist,set%efield,solvation,&
-      & self%update,self%version,self%accuracy,minpr=optpr)
+      & self%update,self%version,self%accuracy,minpr=optpr,profile=self%profile)
 
    call env%check(exitRun)
    if (exitRun) then

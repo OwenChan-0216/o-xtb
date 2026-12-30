@@ -265,8 +265,10 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
       &        H0,H,S,dpint,qpint,P,ies, &
       &        maxiter,startpdiag,scfconv,qconv, &
       &        minpr,pr, &
-      &        fail,jter)
+      &        fail,jter,profile)
    use xtb_mctc_convert, only : autoev,evtoau
+   use xtb_gxtb_profile, only : profile_context, profile_scope, profile_start, profile_stop, &
+      & profile_count, profile_iteration
 
    use xtb_disp_dftd4,  only: disppot,edisp_scc
    use xtb_aespot, only : mmompop,aniso_electro,setvsdq
@@ -296,6 +298,8 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
    logical, intent(in)  :: minpr
    logical, intent(in)  :: pr
    logical, intent(out) :: fail
+   type(profile_context), optional, target, intent(inout) :: profile
+   type(profile_scope) :: stage_scope, iteration_scope
 !! ------------------------------------------------------------------------
    integer, intent(in)  :: at(n)
 !! ------------------------------------------------------------------------
@@ -429,8 +433,11 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
 !! ------------------------------------------------------------------------
 !  Iteration entry point
    scc_iterator: do iter = 1, thisiter
+   call profile_count(profile, 'scc.iterations', 1)
+   call profile_start(profile, iteration_scope, 'scc.iteration')
 
    ! set up ES potential
+   call profile_start(profile, stage_scope, 'scc.potential')
    atomicShift(:) = 0.0_wp
    shellShift(:) = externShift
    call ies%addShift(q, qsh, atomicShift, shellShift)
@@ -449,8 +456,10 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
    end if
    ! expand all atomic potentials to shell resolved potentials
    call addToShellShift(ash, atomicShift, shellShift)
+   call profile_stop(stage_scope)
 
    ! build the charge dependent Hamiltonian
+   call profile_start(profile, stage_scope, 'scc.fock')
    if (present(aes)) then
       call buildIsoAnisotropicH1(n,at,ndim,nshell,nmat,ndp,nqp,matlist,mdlst,mqlst,&
          & H,H0,S,shellShift,dpint,qpint,vs,vd,vq,aoat2,ao2sh)
@@ -458,6 +467,7 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
       call buildIsotropicH1(n,at,ndim,nshell,nmat,matlist,H,H0,S, &
          & shellShift,aoat2,ao2sh)
    end if
+   call profile_stop(stage_scope)
 
    ! ------------------------------------------------------------------------
    ! solve HC=SCemo(X,P are scratch/store)
@@ -468,7 +478,9 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
 
    !call solve(fulldiag,ndim,ihomo,scfconv,H,S,X,P,emo,fail)
 
+   call profile_start(profile, stage_scope, 'scc.solve')
    call solver%fact_solve_subspace(env, H, emo)
+   call profile_stop(stage_scope)
    call env%check(fail)
    if (fail) then
       call env%error("Diagonalization of Hamiltonian failed", source)
@@ -477,6 +489,7 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
 
    if(ihomo+1.le.ndim.and.ihomo.ge.1)egap=emo(ihomo+1)-emo(ihomo)
 
+   call profile_start(profile, stage_scope, 'scc.occupations')
    ! Fermi smearing
    if(et.gt.0.1_wp)then
       ! convert restricted occ first to alpha/beta
@@ -495,6 +508,7 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
       ga = 0.0_wp
       gb = 0.0_wp
    endif
+   call profile_stop(stage_scope)
 
    ! save q
    call set_mixer(present(aes), qsh, dipm, qp, q_in)
@@ -508,7 +522,9 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
       end if
    end do
    if (m_occ > 0) then
+      call profile_start(profile, stage_scope, 'scc.backtransform')
       call solver%fact_backtransform(env, H, C_occ, 1, m_occ)
+      call profile_stop(stage_scope)
       call env%check(fail)
       if (fail) then
          call env%error("Diagonalization of Hamiltonian failed", source)
@@ -517,7 +533,10 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
    end if
 
    ! density matrix
+   call profile_start(profile, stage_scope, 'scc.density')
    call dmat(ndim,focc,C_occ,P)
+   call profile_stop(stage_scope)
+   call profile_start(profile, stage_scope, 'scc.populations')
 
    ! new q
    call mpopsh(n,ndim,nshell,ao2sh,S,P,qsh)
@@ -525,17 +544,23 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
 
    ! qat from qsh
    call qsh2qat(ash,qsh,q)
+   call profile_stop(stage_scope)
 
    eold=eel
+   call profile_start(profile, stage_scope, 'scc.electrostatic_energy')
    call electro(n,at,ndim,nshell,ies,H0,P,q,qsh,ees,eel)
+   call profile_stop(stage_scope)
    ! multipole electrostatic
    if (present(aes)) then
+      call profile_start(profile, stage_scope, 'scc.multipoles')
       call mmompop(n,ndim,aoat2,xyz,p,s,dpint,qpint,dipm,qp)
       ! evaluate energy
       call aniso_electro(aes,n,at,xyz,q,dipm,qp,aes%gab3,aes%gab5,eaes,epol)
       eel=eel+eaes+epol
+      call profile_stop(stage_scope)
    end if
 
+   call profile_start(profile, stage_scope, 'scc.energy_components')
    ! Self consistent dispersion
    if (present(scD4)) then
       call scD4%getEnergy(at, q, ed)
@@ -556,6 +581,7 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
 
    ! add el. entropies*T
    eel=eel+ga+gb
+   call profile_stop(stage_scope)
 
    ! ------------------------------------------------------------------------
    ! check for energy convergence
@@ -571,6 +597,8 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
    qconverged = rmsq < qconv
    if (econverged.and.qconverged) then
       converged = .true.
+      if (present(profile)) call profile_iteration(profile,iter+jter,eel,rmsq,.true.)
+      call profile_stop(iteration_scope)
       qq=q
       ! no mixing step in the converged iteration
       if(minpr)write(env%unit,'(i4,F15.7,E14.6,E11.3,f8.2,2x,f8.1,l3)') &
@@ -580,6 +608,7 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
    ! ------------------------------------------------------------------------
 
    ! SCC convergence acceleration
+   call profile_start(profile, stage_scope, 'scc.mixing')
    if(.not.broy)then
 
       ! simple damp
@@ -608,10 +637,13 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
    call qsh2qat(ash, qsh, q) !new qat
 
    if(allocated(solvation)) cm5 = q+cm5a
+   call profile_stop(stage_scope)
 
    if(minpr)write(env%unit,'(i4,F15.7,E14.6,E11.3,f8.2,2x,f8.1,l3)') &
    &  iter+jter,eel,eel-eold,rmsq,egap,omegap,fulldiag
    qq=q
+   if (present(profile)) call profile_iteration(profile,iter+jter,eel,rmsq,.false.)
+   call profile_stop(iteration_scope)
 
 !  end of SCC convergence part
 
@@ -619,7 +651,9 @@ subroutine scc(env,xtbData,solver,n,nel,nopen,ndim,ndp,nqp,nmat,nshell, &
 
    if (thisiter >= 1) then
       if (m_occ < ndim) then
+         call profile_start(profile, stage_scope, 'scc.virtual_backtransform')
          call solver%fact_backtransform(env, H, C_occ, m_occ + 1, ndim)
+         call profile_stop(stage_scope)
          call env%check(fail)
          if (fail) then
             call env%error("Diagonalization of Hamiltonian failed", source)

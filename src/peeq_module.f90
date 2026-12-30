@@ -1,6 +1,7 @@
 ! This file is part of xtb.
 !
 ! Copyright (C) 2017-2020 Stefan Grimme
+! Modified by the o-xtb landscape task suite, 2026.
 !
 ! xtb is free software: you can redistribute it and/or modify it under
 ! the terms of the GNU Lesser General Public License as published by
@@ -31,6 +32,7 @@ module xtb_peeq
    use xtb_xtb_eeq
    use xtb_xtb_hamiltonian, only : getSelfEnergy
    use xtb_type_wsc, only : tb_wsc
+   use xtb_gxtb_profile, only : profile_context, profile_scope, profile_start, profile_stop, profile_count
    implicit none
    private
 
@@ -39,13 +41,13 @@ module xtb_peeq
    !> print the different gradient contributions (for debugging)
    logical,parameter,private :: gpr =.false.
 
-   !> profiling
-   logical,parameter,private :: profile = .true.
+   !> Legacy console timing output remains enabled.
+   logical,parameter,private :: legacy_profile = .true.
 
 contains
 
 subroutine peeq &
-      (env,mol,wfn,basis,xtbData,gbsa,egap,et,prlevel,grd,ccm,acc,etot,gradient,sigma,res)
+      (env,mol,wfn,basis,xtbData,gbsa,egap,et,prlevel,grd,ccm,acc,etot,gradient,sigma,res,profile)
 
 ! ------------------------------------------------------------------------
 !  Class definitions
@@ -100,6 +102,7 @@ subroutine peeq &
 !  OUTPUT
 ! ------------------------------------------------------------------------
    type(scc_results),intent(out) :: res !< bundles all calculation informations
+   type(profile_context), optional, target, intent(inout) :: profile !< optional profiling context
 
 ! ------------------------------------------------------------------------
    type(chrg_parameter) :: chrgeq
@@ -144,6 +147,8 @@ subroutine peeq &
 
    ! timer
    type(tb_timer) :: timer
+   type(profile_scope) :: peeq_scope, charge_scope, integral_scope, diagonal_scope, gradient_scope, &
+      & d4_charge_scope, d4_gradient_scope, repulsion_scope, pbc_scope
    ! Fermi smearing variables
    real(wp) :: efa,efb,nfoda,nfodb,ga,gb
    ! numerical thresholds
@@ -230,17 +235,19 @@ subroutine peeq &
          &    naop => basis%nao*(basis%nao+1)/2, &
          &    nbfp => basis%nbf*(basis%nbf+1)/2)
 
+   call profile_start(profile,peeq_scope,'peeq.total')
+   if (mol%npbc > 0) call profile_count(profile,'peeq.pbc_evaluations',1)
    if (ccm) &
       call generate_wsc(mol, wsc)
 
-   if (profile) then
+   if (legacy_profile) then
       if (allocated(gbsa)) then
          call timer%new(9,.false.)
       else
          call timer%new(8,.false.)
       endif
    endif
-   if (profile) call timer%measure(1,"EHT setup")
+   if (legacy_profile) call timer%measure(1,"EHT setup")
 
    etot  = 0.0_wp
    dipol = 0.0_wp
@@ -335,21 +342,28 @@ subroutine peeq &
       write(env%unit,'(10x,51("."))')
    endif
 
-   if (profile) call timer%measure(1)
-   if (profile) call timer%measure(2,"Coordination number")
+   if (legacy_profile) call timer%measure(1)
+   if (legacy_profile) call timer%measure(2,"Coordination number")
 ! ---------------------------------------
 !  Get CN(1:n) + dcndr(3,1:n,1:n) under pbc
 ! ---------------------------------------
+   if (mol%npbc > 0) then
+      call profile_start(profile,pbc_scope,'peeq.pbc_coordination')
+   else
+      call profile_start(profile,pbc_scope,'peeq.coordination')
+   endif
    call latp%getLatticePoints(trans, 40.0_wp)
    call getCoordinationNumber(mol, trans, 40.0_wp, cnType%erf, &
       & cn, dcndr, dcndL)
    call cutCoordinationNumber(mol%n, cn, dcndr, dcndL, maxCN=8.0_wp)
+   call profile_stop(pbc_scope)
 
-   if (profile) call timer%measure(2)
-   if (profile) call timer%measure(4,"D4 Dispersion")
+   if (legacy_profile) call timer%measure(2)
+   if (legacy_profile) call timer%measure(4,"D4 Dispersion")
 ! ----------------------------------------
 !  D4 dispersion energy + gradient (2B) under pbc
 ! ----------------------------------------
+   call profile_start(profile,d4_charge_scope,'peeq.d4_charges')
    call getENCharges(env, mol, cn, dcndr, dcndL, qeeq, dqdr, dqdL)
    call env%check(exitRun)
    if (exitRun) then
@@ -357,6 +371,8 @@ subroutine peeq &
       return
    end if
 
+   call profile_stop(d4_charge_scope)
+   call profile_start(profile,d4_gradient_scope,'peeq.d4_gradient')
    call getCoordinationNumber(mol, trans, 40.0_wp, cnType%cov, &
       & ccn, dccndr, dccndL)
    call latp%getLatticePoints(trans, 60.0_wp)
@@ -374,25 +390,27 @@ subroutine peeq &
    qeeq(:) = 0.0_wp
    dqdr(:, :, :) = 0.0_wp
    dqdL(:, :, :) = 0.0_wp
+   call profile_stop(d4_gradient_scope)
 
-   if (profile) call timer%measure(4)
+   if (legacy_profile) call timer%measure(4)
 ! ---------------------------------------
 !  Get EEQ charges q(1:n) + dqdr(3,1:n,1:n) under pbc
 ! ---------------------------------------
 
    if (allocated(gbsa)) then
-      if (profile) call timer%measure(9,"GBSA setup")
+      if (legacy_profile) call timer%measure(9,"GBSA setup")
       ! compute Born radii
       call gbsa%update(env, mol%at, mol%xyz)
       ! add SASA term to energy and gradient
       ees = gbsa%gsasa + gbsa%gshift
       gsolv = gbsa%gsasa
       gradient = gradient + gbsa%dsdr
-      if (profile) call timer%measure(9)
+      if (legacy_profile) call timer%measure(9)
    endif
 
 
-   if (profile) call timer%measure(3,"EEQ model density")
+   if (legacy_profile) call timer%measure(3,"EEQ model density")
+   call profile_start(profile,charge_scope,'peeq.charges')
    ! names DO NOT corresponds to content of variables, obviously...
    call gfn0_charge_model(chrgeq,mol%n,mol%at,xtbData%coulomb)
    ! initialize electrostatic energy
@@ -431,14 +449,21 @@ subroutine peeq &
    end if
 
    wfn%q = qeeq
+   call profile_stop(charge_scope)
 
-   if (profile) call timer%measure(3)
-   if (profile) call timer%measure(5,"Integral evaluation")
+   if (legacy_profile) call timer%measure(3)
+   if (legacy_profile) call timer%measure(5,"Integral evaluation")
 ! ---------------------------------------
 !  Build AO overlap S and H0 integrals under pbc
 ! ---------------------------------------
+   call profile_start(profile,integral_scope,'peeq.integrals')
    call getSelfEnergy(xtbData%hamiltonian, xtbData%nShell, mol%at, cn, wfn%q, &
       & selfEnergy, dSEdcn, dSEdq)
+   if (mol%npbc > 0) then
+      call profile_start(profile,pbc_scope,'peeq.pbc_integrals')
+   else
+      call profile_start(profile,pbc_scope,'peeq.integral_build')
+   endif
    if (ccm) then
       call ccm_build_SH0(xtbData%nShell, xtbData%hamiltonian, selfEnergy, &
          & mol%n, mol%at, basis, nbf, nao, mol%xyz, mol%lattice, intcut, &
@@ -448,23 +473,27 @@ subroutine peeq &
       call pbc_build_SH0(xtbData%nShell, xtbData%hamiltonian, selfEnergy, &
          & mol%n, mol%at, basis, nbf, nao, mol%xyz, trans, intcut, s, h0)
    endif
+   call profile_stop(pbc_scope)
+   call profile_stop(integral_scope)
 
-   if (profile) call timer%measure(5)
-   if (profile) call timer%measure(6,"Cholesky factorization")
+   if (legacy_profile) call timer%measure(5)
+   if (legacy_profile) call timer%measure(6,"Cholesky factorization")
 
 ! ---------------------------------------
 !  Check for near linear dependencies via Cholesky decomposition
 ! ---------------------------------------
+   call profile_start(profile,diagonal_scope,'peeq.orthogonalization')
    call cholesky(env%unit,pr,nao,S,orthog) ! S is not modified
    if(orthog)then
-      !if (profile) call timer%measure(7,"Canonical orthogonalization")
+      !if (legacy_profile) call timer%measure(7,"Canonical orthogonalization")
       call renorm(nao,S) ! S is renormalized
       call canorthog(env%unit,nao,S,X,xdim,pr,fail)
-      !if (profile) call timer%measure(7)
+      !if (legacy_profile) call timer%measure(7)
    endif
 
-   if (profile) call timer%measure(6)
-   if (profile) call timer%measure(7,"Zeroth order Hamiltonian")
+   call profile_stop(diagonal_scope)
+   if (legacy_profile) call timer%measure(6)
+   if (legacy_profile) call timer%measure(7,"Zeroth order Hamiltonian")
 ! ---------------------------------------
 !  Setup H0 under pbc
 ! ---------------------------------------
@@ -477,6 +506,7 @@ subroutine peeq &
       enddo
    enddo
 
+   call profile_start(profile,diagonal_scope,'peeq.diagonalization')
    if(.not.orthog)then
       call solve(.true.,nao,wfn%ihomo,scfconv,H,S,X,wfn%P,wfn%emo,fail)
    else
@@ -489,6 +519,7 @@ subroutine peeq &
    wfn%C = H
 
    if (fail) then
+      call profile_stop(diagonal_scope)
       call env%error("Diagonalization of Hamiltonian failed", source)
       return
    end if
@@ -505,23 +536,27 @@ subroutine peeq &
    call dmat(nao,wfn%focc,wfn%C,wfn%P)
 
    call mpopsh(mol%n,nao,nshell,basis%ao2sh,S,wfn%P,wfn%qsh)
+   call profile_stop(diagonal_scope)
 
 ! ---------------------------------------
 !  emo: Eigenvalues from H0
 ! ---------------------------------------
    eel = sum(wfn%focc*wfn%emo)*evtoau + ga + gb
 
-   if (profile) call timer%measure(7)
-   if (.not.pr.and.profile.and.minpr) &
+   if (legacy_profile) call timer%measure(7)
+   if (.not.pr.and.legacy_profile.and.minpr) &
       call timer%write_timing(env%unit,7,"Diagonalization")
-   if (profile) call timer%measure(8,"Gradient calculation")
+   if (legacy_profile) call timer%measure(8,"Gradient calculation")
+   call profile_start(profile,gradient_scope,'peeq.gradient')
 ! ======================================================================
 !  GRADIENT (100% analytical)
 ! ======================================================================
    ! repulsion energy + gradient
    !gradient = 0.0_wp; sigma = 0.0_wp
+   call profile_start(profile,repulsion_scope,'peeq.repulsion_gradient')
    call latp%getLatticePoints(trans, 40.0_wp)
    call drep_grad(xtbData%repulsion,mol,trans,ep,gradient,sigma)
+   call profile_stop(repulsion_scope)
    ! short ranged bond energy + gradient
    if (allocated(xtbData%srb)) then
       call latp%getLatticePoints(trans, sqrt(200.0_wp))
@@ -534,6 +569,11 @@ subroutine peeq &
    tmp = wfn%focc*wfn%emo*evtoau
    ! setup energy weighted density matrix = pew
    call dmat(nao,tmp,wfn%C,pew)
+   if (mol%npbc > 0) then
+      call profile_start(profile,pbc_scope,'peeq.pbc_gradient')
+   else
+      call profile_start(profile,pbc_scope,'peeq.h0_gradient')
+   endif
    if (ccm) then
       call ccm_build_dSH0(xtbData%nShell, xtbData%hamiltonian, selfEnergy, &
          & dSEdcn, dSEdq, mol%n, basis, intcut, nao, nbf, mol%at, mol%xyz, &
@@ -544,6 +584,7 @@ subroutine peeq &
          & dSEdcn, dSEdq, mol%n, basis, intcut, nao, nbf, mol%at, mol%xyz, &
          & trans, wfn%P, Pew, gradient, sigma, dhdcn, dhdq)
    endif
+   call profile_stop(pbc_scope)
    if (mol%npbc > 0) then
       ! setup CN sigma
       call dgemv('n',9,mol%n,1.0_wp,dcndL,9,dhdcn,1,1.0_wp,sigma,1)
@@ -554,8 +595,9 @@ subroutine peeq &
    call dgemv('n',3*mol%n,mol%n, 1.0_wp,dcndr,3*mol%n,dhdcn,1,1.0_wp,gradient,1)
    ! setup  q gradient
    call dgemv('n',3*mol%n,mol%n, 1.0_wp,dqdr, 3*mol%n, dhdq,1,1.0_wp,gradient,1)
+   call profile_stop(gradient_scope)
 
-   if (profile) call timer%measure(8)
+   if (legacy_profile) call timer%measure(8)
 
 !  calculate the norm for printout
    res%gnorm = sqrt(sum( gradient**2 ))
@@ -634,11 +676,12 @@ subroutine peeq &
    res%dipole  = matmul(mol%xyz,wfn%q)
    res%g_solv  = 0.0_wp
 
-   if (profile.and.pr) call timer%write(env%unit,'EHT')
+   if (legacy_profile.and.pr) call timer%write(env%unit,'EHT')
+   call profile_stop(peeq_scope)
 
 end associate
 
-   if (profile) call timer%deallocate
+   if (legacy_profile) call timer%deallocate
 
 end subroutine peeq
 

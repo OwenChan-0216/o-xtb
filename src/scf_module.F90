@@ -60,7 +60,7 @@ module xtb_scf
 
    public :: scf, reject_native_periodic_gfn
 
-   logical, parameter :: profile = .true.
+   logical, parameter :: profile_timing = .true.
 
    integer, parameter :: mmm(20)=(/1,2,2,2,3,3,3,3,3,3,4,4,4,4,4,4,4,4,4,4/)
 
@@ -74,7 +74,7 @@ module xtb_scf
 contains
 
 subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
-      & egap, et, maxiter, prlevel, restart, grd, acc, energy, gradient, res)
+      & egap, et, maxiter, prlevel, restart, grd, acc, energy, gradient, res, profile)
 
 
 ! ========================================================================
@@ -95,6 +95,7 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
    use xtb_solv_cosmo, only : TCosmo
 
    use xtb_readin
+   use xtb_gxtb_profile, only : profile_context, profile_scope, profile_start, profile_stop
 
    implicit none
 
@@ -117,6 +118,8 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
    real(wp),intent(inout) :: gradient(3,mol%n)
    real(wp) :: sigma(3,3)
    type(scc_results),intent(out) :: res
+   type(profile_context), optional, target, intent(inout) :: profile
+   type(profile_scope) :: profile_scope_local, profile_integrals_scope, profile_solver_scope
    type(TxTBData), intent(in) :: xtbData
    class(TSolvation), allocatable, intent(inout) :: solvation
    type(TLatticePoint) :: latp
@@ -242,8 +245,9 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
    end if
 !  initialization
 ! ------------------------------------------------------------------------
-   if (profile) call timer%new(7,.false.)
-   if (profile) call timer%measure(1,"SCC setup")
+   call profile_start(profile, profile_scope_local, 'scc.initialization')
+   if (profile_timing) call timer%new(7,.false.)
+   if (profile_timing) call timer%measure(1,"SCC setup")
    rmsq  =1.e+42_wp
    lpcem = pcem%n > 0
    jter=0
@@ -494,8 +498,8 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
    qq    =wfn%q
    damp  =damp0
 
-   if (profile) call timer%measure(1)
-   if (profile) call timer%measure(3,"classical contributions")
+   if (profile_timing) call timer%measure(1)
+   if (profile_timing) call timer%measure(3,"classical contributions")
 
    ! ------------------------------------------------------------------------
    ! Repulsion energy
@@ -517,8 +521,8 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
          & ljexp,exb,gradient)
    end if
 
-   if (profile) call timer%measure(3)
-   if (profile) call timer%measure(2,"Dispersion")
+   if (profile_timing) call timer%measure(3)
+   if (profile_timing) call timer%measure(2,"Dispersion")
 
    ! ------------------------------------------------------------------------
    ! Coordination number
@@ -542,8 +546,9 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
       call init(scD4, xtbData%dispersion, mol, width=disp_width)
    endif
 
-   if (profile) call timer%measure(2)
-   if (profile) call timer%measure(4,"integral evaluation")
+   if (profile_timing) call timer%measure(2)
+   call profile_start(profile, profile_integrals_scope, 'scc.integrals')
+   if (profile_timing) call timer%measure(4,"integral evaluation")
 
    ! ========================================================================
    ! Overlap integrals
@@ -614,8 +619,9 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
       ishell=mmm(basis%lao2(ii))
    enddo
 
-   if (profile) call timer%measure(4)
-   if (profile) call timer%measure(5,"iterations")
+   call profile_stop(profile_integrals_scope)
+   if (profile_timing) call timer%measure(4)
+   if (profile_timing) call timer%measure(5,"iterations")
 
    ! ========================================================================
    ! SCC iterations
@@ -628,7 +634,11 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
 
    !$acc enter data copyin(s, dpint, qpint)
 
+   call profile_start(profile, profile_solver_scope, 'scc.solver_initialization')
    call init(solver, env, S)
+   call profile_stop(profile_solver_scope)
+   call profile_stop(profile_scope_local)
+   call profile_start(profile, profile_scope_local, 'scc.loop')
    call scc(env,xtbData,solver,mol%n,wfn%nel,wfn%nopen,basis%nao,ndp,nqp,nmat,basis%nshell, &
       &     mol%at,matlist,mdlst,mqlst,basis%aoat2,basis%ao2sh,basis%ash, &
       &     wfn%q,wfn%dipm,wfn%qp,qq,qlmom,wfn%qsh,zsh, &
@@ -643,7 +653,8 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
       &     H0,wfn%C,S,dpint,qpint,wfn%P,ies, &
       &     maxiter,startpdiag,scfconv,qconv, &
       &     minpr,pr, &
-      &     fail,jter)
+      &     fail,jter, profile)
+   call profile_stop(profile_scope_local)
 
    !$acc exit data delete(s, dpint, qpint)
 
@@ -668,10 +679,11 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
       endif
    endif
 
-   if (profile) call timer%measure(5)
-   if (.not.pr.and.profile.and.minpr) &
+   if (profile_timing) call timer%measure(5)
+   if (.not.pr.and.profile_timing.and.minpr) &
       call timer%write_timing(env%unit,5,'SCC iter.')
-   if (profile) call timer%measure(6,"molecular gradient")
+   if (profile_timing) call timer%measure(6,"molecular gradient")
+   call profile_start(profile, profile_scope_local, 'scc.gradient')
    
    ! ========================================================================
    ! GRADIENT (finally 100% analytical)
@@ -680,6 +692,7 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
    allocate(shellShift(maxval(xtbData%nshell), mol%n))
    allocate(dhdcn(mol%n))
    temp(:) = wfn%focc * wfn%emo * evtoau
+   call profile_start(profile, profile_integrals_scope, 'scc.gradient.density_and_integrals')
    call dmat(basis%nao, temp, wfn%C, Pew)
 
    shellShift(:, :) = 0.0_wp
@@ -733,6 +746,7 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
          & dhdcn, gradient, sigma)
    end if
 #endif
+   call profile_stop(profile_integrals_scope)
    ! setup CN gradient
    call mctc_gemv(dcndr, dhdcn, gradient, beta=1.0_wp)
    call mctc_gemv(dcndL, dhdcn, sigma, beta=1.0_wp)
@@ -809,10 +823,11 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
       end if
    end if
 
-   if (profile) call timer%measure(6)
-   if (.not.pr.and.profile.and.minpr) &
+   call profile_stop(profile_scope_local)
+   if (profile_timing) call timer%measure(6)
+   if (.not.pr.and.profile_timing.and.minpr) &
       call timer%write_timing(env%unit,6,'gradient')
-   if (profile) call timer%measure(7,"printout")
+   if (profile_timing) call timer%measure(7,"printout")
 
    ! throw error for unconverged SCF
    if (fail) then
@@ -893,7 +908,7 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
    endif
    call calc_dipole(mol%n,mol%at,mol%xyz,mol%z,basis%nao,wfn%P,dpint,dip,dipol)
 
-   if (profile) call timer%measure(7)
+   if (profile_timing) call timer%measure(7)
 
 
    ! ========================================================================
@@ -924,10 +939,10 @@ subroutine scf(env, mol, wfn, basis, pcem, xtbData, solvation, &
    end if
    res%gnorm = norm2(gradient)
 
-   if (profile.and.pr) call timer%write(env%unit,'SCC')
+   if (profile_timing.and.pr) call timer%write(env%unit,'SCC')
 
 ! ========================================================================
-   if (profile) call timer%deallocate
+   if (profile_timing) call timer%deallocate
 
 end subroutine scf
 
