@@ -15,13 +15,13 @@ deliberately **not** renamed.
 
 | Number | Meaning |
 |---|---|
-| **o-xtb 0.7.10** | the product version of this fork |
+| **o-xtb 0.7.11** | the product version of this fork |
 | **xTB 6.8.0** | the engine version this fork tracks |
 
 Both are printed by the startup banner:
 
 ```text
- * OxTB version 0.7.10 *
+ * OxTB version 0.7.11 *
  * xTB version 6.8.0 *
 ```
 
