@@ -1,6 +1,7 @@
 ! This file is part of xtb.
 !
 ! Copyright (C) 2017-2020 Stefan Grimme
+! Modified by the o-xtb landscape task suite, 2026.
 !
 ! xtb is free software: you can redistribute it and/or modify it under
 ! the terms of the GNU Lesser General Public License as published by
@@ -24,6 +25,7 @@ module xtb_intgrad
    use xtb_mctc_constants, only : pi
    implicit none
 
+   private :: sp_overlap_table
    integer, parameter :: maxl = 6
    integer, parameter :: maxl2 = maxl*2
 
@@ -728,6 +730,29 @@ pure subroutine shiftintg(g,s,r)
 end subroutine shiftintg
 
 
+!> Cartesian s/p factors for one primitive pair (atomic units). Expand the
+!! same shifted polynomials as overlap_grad_3d, omitting odd Gaussian moments.
+!! For a p bra the derivative polynomial is 2 ai (x + a)^2 - 1. Keep the
+!! product and addition order of horizontal_shift and form_product.
+pure subroutine sp_overlap_table(a,b,ai,t2,v,g)
+   real(wp), intent(in) :: a(3), b(3), ai, t2
+   real(wp), intent(out) :: v(3,0:1,0:1)
+   real(wp), optional, intent(out) :: g(3,0:1,0:1)
+   real(wp) :: f
+
+   v(:,0,0) = 1.0_wp
+   v(:,1,0) = a
+   v(:,0,1) = b
+   v(:,1,1) = a*b + t2
+   if (present(g)) then
+      f = 2.0_wp*ai
+      g(:,0,0) = a*f
+      g(:,0,1) = g(:,0,0)*b + t2*f
+      g(:,1,0) = (a*a*f - 1.0_wp) + t2*f
+      g(:,1,1) = (a*a*f - 1.0_wp)*b + t2*(f*b + (2.0_wp*a)*f)
+   end if
+end subroutine sp_overlap_table
+
 pure subroutine get_overlap(icao,jcao,naoi,naoj,ishtyp,jshtyp,ri,rj,point,intcut, &
       &                nprim,primcount,alp,cont,sint)
    integer, intent(in)  :: icao
@@ -749,11 +774,14 @@ pure subroutine get_overlap(icao,jcao,naoi,naoj,ishtyp,jshtyp,ri,rj,point,intcut
 
    integer  :: ip,iprim,mli,jp,jprim,mlj,k,iptyp,jptyp
    real(wp) :: rij(3),rij2,alpi,alpj,ci,cj,cc,kab,rp(3),t(0:8)
-   real(wp) :: ab,est,saw(10)
+   real(wp) :: ab,est,saw,v(3,0:1,0:1)
+   integer :: li(3),lj(3)
+   logical :: sp_pair
 
    real(wp),parameter :: max_r2 = 2000.0_wp
    real(wp),parameter :: sqrtpi = sqrt(pi)
 
+   sp_pair = max(ishtyp,jshtyp) <= 1
    sint = 0.0_wp
    t = 0.0_wp
    iptyp = itt(ishtyp)
@@ -778,9 +806,13 @@ pure subroutine get_overlap(icao,jcao,naoi,naoj,ishtyp,jshtyp,ri,rj,point,intcut
          est = est*ab
          kab = exp(-est)*(sqrtpi*sqrt(ab))**3
          rp = (alpi*ri + alpj*rj)*ab
-         do k = 0, ishtyp + jshtyp
-            t(k) = olapp(k, alpi+alpj)
-         end do
+         if (sp_pair) then
+            call sp_overlap_table(rp-ri,rp-rj,alpi,olapp(2,alpi+alpj),v)
+         else
+            do k = 0, ishtyp + jshtyp
+               t(k) = olapp(k, alpi+alpj)
+            end do
+         end if
          ! now compute integrals
          do mli=1,naoi
             iprim = ip + primcount(icao+mli)
@@ -788,12 +820,15 @@ pure subroutine get_overlap(icao,jcao,naoi,naoj,ishtyp,jshtyp,ri,rj,point,intcut
             ci = cont(iprim)
             do mlj=1,naoj
                jprim = jp + primcount(jcao+mlj)
-               saw = 0.0_wp
-               ! prim-prim  integrals
-               call multipole_3d(ri,rj,point,rp,alpi,alpj, &
-                  & lxyz(:,iptyp+mli),lxyz(:,jptyp+mlj),t,saw)
+               li = lxyz(:,iptyp+mli)
+               lj = lxyz(:,jptyp+mlj)
+               if (sp_pair) then
+                  saw = v(1,li(1),lj(1))*v(2,li(2),lj(2))*v(3,li(3),lj(3))
+               else
+                  call overlap_3d(ri,rj,rp,alpi,alpj,li,lj,t,saw)
+               end if
                cc = kab*cont(jprim)*ci
-               sint(mlj,mli) = sint(mlj,mli)+saw(1)*cc! pbc_w(jat,iat)
+               sint(mlj,mli) = sint(mlj,mli)+saw*cc! pbc_w(jat,iat)
             enddo ! mlj
          enddo ! mli
       enddo ! jp
@@ -823,11 +858,14 @@ pure subroutine get_grad_overlap(icao,jcao,naoi,naoj,ishtyp,jshtyp,ri,rj,point,i
 
    integer  :: ip,iprim,mli,jp,jprim,mlj,k,iptyp,jptyp
    real(wp) :: rij(3),rij2,alpi,alpj,ci,cj,cc,kab,rp(3),t(0:8)
-   real(wp) :: ab,est,saw,sawg(3)
+   real(wp) :: ab,est,saw,sawg(3),v(3,0:1,0:1),g(3,0:1,0:1),x,y,z
+   integer :: li(3),lj(3)
+   logical :: sp_pair
 
    real(wp),parameter :: max_r2 = 2000.0_wp
    real(wp),parameter :: sqrtpi = sqrt(pi)
 
+   sp_pair = max(ishtyp,jshtyp) <= 1
    sdqg = 0.0_wp
    sdq  = 0.0_wp
    iptyp = itt(ishtyp)
@@ -852,9 +890,13 @@ pure subroutine get_grad_overlap(icao,jcao,naoi,naoj,ishtyp,jshtyp,ri,rj,point,i
          est = est*ab
          kab = exp(-est)*(sqrtpi*sqrt(ab))**3
          rp = (alpi*ri + alpj*rj)*ab
-         do k = 0, ishtyp + jshtyp + 1
-            t(k) = olapp(k, alpi+alpj)
-         end do
+         if (sp_pair) then
+            call sp_overlap_table(rp-ri,rp-rj,alpi,olapp(2,alpi+alpj),v,g)
+         else
+            do k = 0, ishtyp + jshtyp + 1
+               t(k) = olapp(k, alpi+alpj)
+            end do
+         end if
          !--------------- compute gradient ----------
          ! now compute integrals  for different components of i(e.g., px,py,pz)
          do mli=1,naoi
@@ -864,8 +906,19 @@ pure subroutine get_grad_overlap(icao,jcao,naoi,naoj,ishtyp,jshtyp,ri,rj,point,i
             do mlj=1,naoj
                jprim=jp+primcount(jcao+mlj)
                cc=kab*cont(jprim)*ci
-               saw=0;sawg=0
-               call overlap_grad_3d(ri,rj,rp,alpi,alpj,lxyz(:,iptyp+mli),lxyz(:,jptyp+mlj),t,saw,sawg)
+               li = lxyz(:,iptyp+mli)
+               lj = lxyz(:,jptyp+mlj)
+               if (sp_pair) then
+                  x = v(1,li(1),lj(1))
+                  y = v(2,li(2),lj(2))
+                  z = v(3,li(3),lj(3))
+                  saw = x*y*z
+                  sawg(1) = g(1,li(1),lj(1))*y*z
+                  sawg(2) = x*g(2,li(2),lj(2))*z
+                  sawg(3) = x*y*g(3,li(3),lj(3))
+               else
+                  call overlap_grad_3d(ri,rj,rp,alpi,alpj,li,lj,t,saw,sawg)
+               end if
                sdq(mlj,mli) = sdq(mlj,mli)+saw*cc
                sdqg(:,mlj,mli) = sdqg(:,mlj,mli) &
                   & + sawg(:)*cc

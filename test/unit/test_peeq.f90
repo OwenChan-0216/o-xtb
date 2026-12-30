@@ -1,5 +1,6 @@
 ! This file is part of xtb.
 ! SPDX-Identifier: LGPL-3.0-or-later
+! Modified by the o-xtb landscape task suite, 2026.
 !
 ! xtb is free software: you can redistribute it and/or modify it under
 ! the terms of the GNU Lesser General Public License as published by
@@ -29,6 +30,7 @@ subroutine collect_peeq(testsuite)
    type(unittest_type), allocatable, intent(out) :: testsuite(:)
 
    testsuite = [ &
+      new_unittest("overlap-factors", test_overlap_factors), &
       new_unittest("sp", test_peeq_sp), &
       new_unittest("api", test_peeq_api), &
       new_unittest("srb", test_peeq_api_srb) &
@@ -36,6 +38,53 @@ subroutine collect_peeq(testsuite)
 
 end subroutine collect_peeq
 
+
+!> Compare every Cartesian component to the general shifted-polynomial
+!! evaluation at unequal exponents. Positions in bohr, exponents in bohr^-2.
+subroutine test_overlap_factors(error)
+   use xtb_mctc_accuracy, only : wp
+   use xtb_mctc_constants, only : pi
+   use xtb_intgrad, only : get_overlap, get_grad_overlap, olapp, multipole_3d, overlap_grad_3d
+   type(error_type), allocatable, intent(out) :: error
+   integer, parameter :: n(0:2) = [1,3,6], offset(0:2) = [0,1,4]
+   integer, parameter :: powers(3,10) = reshape([0,0,0, 1,0,0, 0,1,0, 0,0,1, &
+      & 2,0,0, 0,2,0, 0,0,2, 1,1,0, 1,0,1, 0,1,1], [3,10])
+   real(wp), parameter :: ai=0.43_wp, aj=1.22_wp, ri(3)=[0.3_wp,-0.7_wp,0.15_wp]
+   real(wp), parameter :: rj(3)=[-1.2_wp,0.45_wp,0.81_wp], origin(3)=0.0_wp
+   real(wp) :: rp(3), t(0:8), alp(12), coeff(12), s(6,6), sg(6,6), grad(3,6,6)
+   real(wp) :: moments(10), ref, deriv(3), scale, kab
+   integer :: i,j,k,a,b,ip(3),jp(3),np(12),start(12)
+
+   np=1
+   start=[(k-1,k=1,12)]
+   alp(:6)=ai
+   alp(7:)=aj
+   coeff=[((-1.0_wp)**k*k/7.0_wp,k=1,12)]
+   rp=(ai*ri+aj*rj)/(ai+aj)
+   kab=exp(-ai*aj*sum((ri-rj)**2)/(ai+aj))*(pi/(ai+aj))**1.5_wp
+   t=[(olapp(k,ai+aj),k=0,8)]
+   do a=0,2
+      do b=0,2
+         call get_overlap(0,6,n(a),n(b),a,b,ri,rj,origin,30.0_wp,np,start,alp,coeff,s)
+         call get_grad_overlap(0,6,n(a),n(b),a,b,ri,rj,origin,30.0_wp,np,start,alp,coeff,sg,grad)
+         do i=1,n(a)
+            ip=powers(:,offset(a)+i)
+            do j=1,n(b)
+               jp=powers(:,offset(b)+j)
+               scale=kab*coeff(i)*coeff(6+j)
+               call multipole_3d(ri,rj,origin,rp,ai,aj,ip,jp,t,moments)
+               call overlap_grad_3d(ri,rj,rp,ai,aj,ip,jp,t,ref,deriv)
+               if (.not.(abs(s(j,i)-scale*moments(1)) < 1.e-13_wp .and. &
+                  & abs(sg(j,i)-scale*ref) < 1.e-13_wp .and. &
+                  & all(abs(grad(:,j,i)-scale*deriv) < 1.e-13_wp))) then
+                  call test_failed(error,'Cartesian overlap or bra derivative differs from general polynomial')
+                  return
+               end if
+            end do
+         end do
+      end do
+   end do
+end subroutine test_overlap_factors
 
 subroutine test_peeq_sp(error)
    use xtb_mctc_accuracy, only : wp

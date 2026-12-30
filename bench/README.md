@@ -106,7 +106,8 @@ measured overhead as a speedup. No timing value gates a test.
 `oxtb-gfn-profile` is a separate, non-installed developer target. It runs a
 single cold energy **and gradient** evaluation with the native GFN defaults,
 not the full property/printing pipeline. The ordinary CLI has no new flags.
-See [phase definitions and measurements](gfn-profile.md).
+See [phase definitions and measurements](gfn-profile.md) and the
+[D1 GFN0 overlap and gradient study](d1-peeq.md).
 
 ```sh
 cmake --build build --target oxtb oxtb-gfn-profile

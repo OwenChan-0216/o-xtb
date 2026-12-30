@@ -1,0 +1,9 @@
+{
+  "objective": "D1: reduce native GFN0 PEEQ wall time on both molecular sizes without changing screening or precision",
+  "targets": ["adduct-gfn0-sp", "taxol-gfn0-sp"],
+  "risk": "complex",
+  "minimum_pct": 10,
+  "memory_limit_pct": 5,
+  "runs": 11,
+  "warmup": 1
+}
