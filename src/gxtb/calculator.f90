@@ -88,6 +88,7 @@ subroutine singlepoint(self,env,mol,chk,printlevel,restart,energy,gradient,sigma
    end if
    self%options%accuracy=self%accuracy
    self%options%uhf=mol%uhf
+   if (associated(self%profile)) call profile_count(self%profile,'gradient_calls',1)
    call run_gxtb_gradient(env,mol%at,mol%xyz,mol%chrg,self%options,state,grad,profile=self%profile)
    self%iterations=state%iterations
    call env%check(failed)

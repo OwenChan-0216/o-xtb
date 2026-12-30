@@ -1,6 +1,7 @@
 !> Serial cold g-xTB benchmark. XYZ in Angstrom; numerical outputs in atomic
 !> units except for frequencies (cm^-1). No changes to the installed CLI.
 program oxtb_profile
+   use, intrinsic :: iso_fortran_env, only : int64
    use xtb_mctc_accuracy, only : wp
    use xtb_mctc_filetypes, only : fileType
    use xtb_type_environment, only : TEnvironment,init
@@ -9,7 +10,8 @@ program oxtb_profile
    use xtb_type_data, only : scc_results
    use xtb_io_reader, only : readMolecule
    use xtb_gxtb_calculator, only : TGxTBCalculator
-   use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop,profile_write
+   use xtb_gxtb_profile, only : profile_bytes
+   use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop,profile_count,profile_write
    use xtb_landscape_vib_modes, only : landscape_vib_analysis
    use xtb_landscape_results, only : landscape_vib_result
    use xtb_landscape_settings, only : landscape_vib_settings
@@ -89,14 +91,19 @@ contains
       calc%profile=>active
       calc%accuracy=1.e-7_wp
       calc%options%temperature=0.0_wp
+      call profile_count(active,'atoms',mol%n)
       n=3*mol%n
       if (source=='gradient') then
          allocate(grad(3,mol%n))
+         call profile_bytes(active,'gradient_bytes',size(grad,kind=int64))
          call calc%singlepoint(env,mol,chk,0,.false.,energy,grad,sigma,gap,res)
          call env%check(fail); if (fail) return
       else
+         call profile_count(active,'hessian_calls',1)
          calc%hessian_source=source
          allocate(h(n,n),dip(3,n))
+         call profile_bytes(active,'hessian_bytes',size(h,kind=int64))
+         call profile_bytes(active,'selected_dipole_bytes',size(dip,kind=int64))
          call profile_start(active,region,'hessian.'//trim(source))
          call calc%hessian(env,mol,chk,[(i,i=1,mol%n)],0.005_wp,h,dip)
          call env%check(fail); if (fail) return
@@ -123,4 +130,5 @@ contains
       if (stat/=0.or.i/=0) call env%error('Could not write result.dat')
       call profile_stop(region)
    end subroutine run
+
 end program oxtb_profile

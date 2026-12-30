@@ -13,7 +13,7 @@ module xtb_gxtb_fixed
    use xtb_gxtb_h0, only : one_electron
    use xtb_gxtb_exchange, only : exchange_terms,exchange_kernel
    use xtb_gxtb_revd4, only : dispersion_terms,dispersion_kernel
-   use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop
+   use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop,profile_set
    implicit none
    private
    public :: fixed_geometry,prepare_fixed,evaluate_fixed,initial_fock
@@ -69,6 +69,7 @@ subroutine prepare_fixed(env,z,xyz,charge,state,nao,core,profile)
    state%eeq=g%q
    state%z=z
    nao=state%b%nao
+   if (present(profile)) call profile_set(profile,'nshell',state%b%nsh)
    core=g%core
    call profile_stop(scope)
 end subroutine

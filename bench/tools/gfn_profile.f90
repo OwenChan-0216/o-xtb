@@ -2,6 +2,8 @@
 !> molecule reader; result.dat contains energy and Cartesian gradient in a.u.
 program oxtb_gfn_profile
    use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
+   use, intrinsic :: iso_fortran_env, only : int64
+   use xtb_gxtb_profile, only : profile_bytes
    use xtb_mctc_accuracy, only : wp
    use xtb_mctc_filetypes, only : fileType
    use xtb_type_environment, only : TEnvironment,init
@@ -15,7 +17,7 @@ program oxtb_gfn_profile
    use xtb_gfnff_calculator, only : TGFFCalculator,newGFFCalculator
    use xtb_scf, only : scf
    use xtb_peeq, only : peeq
-   use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop,profile_write
+   use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop,profile_count,profile_write
    implicit none
 
    type(TEnvironment) :: env
@@ -110,7 +112,9 @@ contains
       if (mol%npbc>0.and.(level==1.or.level==2)) then
          call env%error('GFN1 and GFN2 do not support periodic input'); return
       end if
+      call profile_count(active,'atoms',mol%n)
       allocate(gradient(3,mol%n))
+      call profile_bytes(active,'gradient_bytes',size(gradient,kind=int64))
       energy=0.0_wp; egap=0.0_wp; sigma=0.0_wp; gradient=0.0_wp
       if (level<0) then
          call profile_start(active,region,'init.gfnff')
@@ -119,6 +123,7 @@ contains
          call env%check(fail); if (fail) return
          call profile_stop(region)
          call profile_start(active,region,'singlepoint')
+         call profile_count(active,'gradient_calls',1)
          call ff%singlepoint(env,mol,chk,0,.false.,energy,gradient,sigma,egap,res)
          call env%check(fail); if (fail) return
          call profile_stop(region)
@@ -126,6 +131,11 @@ contains
          call profile_start(active,region,'init.'//trim(method))
          call newXTBCalculator(env,mol,calc,method=level)
          call env%check(fail); if (fail) return
+         call profile_count(active,'electrons',nint(sum(mol%z)-mol%chrg))
+         ! GFN uses one spatial density matrix even for unequal occupations.
+         call profile_count(active,'spin_channels',1)
+         call profile_count(active,'nao',calc%basis%nao)
+         call profile_count(active,'nshell',calc%basis%nshell)
          if (level>0) then
             associate(nel=>nint(sum(mol%z)))
                if (mod(nel,2)/=mod(mol%uhf,2).or.mol%uhf>min(nel,2*calc%basis%nao-nel)) then
@@ -135,8 +145,11 @@ contains
          end if
          call newWavefunction(env,mol,calc,chk)
          call env%check(fail); if (fail) return
+         call profile_bytes(active,'density_bytes',size(chk%wfn%P,kind=int64))
+         call profile_bytes(active,'coeff_bytes',size(chk%wfn%C,kind=int64))
          call profile_stop(region)
          call profile_start(active,region,'singlepoint')
+         call profile_count(active,'gradient_calls',1)
          if (level==0) then
             call peeq(env,mol,chk%wfn,calc%basis,calc%xtbData,gbsa,egap,calc%etemp, &
                & 0,.true.,.true.,calc%accuracy,energy,gradient,sigma,res,profile=active)

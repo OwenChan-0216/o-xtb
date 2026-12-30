@@ -15,7 +15,7 @@ module xtb_gxtb_profile
    public :: profile_context, profile_scope
    public :: profile_start, profile_stop, profile_count, profile_metric, profile_write
 
-   public :: profile_iteration
+   public :: profile_iteration, profile_set, profile_bytes
 
    !> One completed cold SCF iteration; energies in hartree, wall time in seconds.
    type :: iteration_record
@@ -156,6 +156,30 @@ contains
       index = counter_index(profile, label)
       profile%counters(index)%value = profile%counters(index)%value + int(value, int64)
    end subroutine profile_count
+
+   !> Set an absolute dimension instead of summing it over repeated SCFs.
+   subroutine profile_set(profile,label,value)
+      type(profile_context), optional, intent(inout) :: profile
+      character(*), intent(in) :: label
+      integer, intent(in) :: value
+      integer :: idx
+      if (.not.present(profile)) return
+      idx=counter_index(profile,label)
+      profile%counters(idx)%value=int(value,int64)
+   end subroutine
+
+   !> Last allocated extent of a selected real(wp) array, in bytes (not RSS).
+   subroutine profile_bytes(profile,label,elements)
+      type(profile_context), optional, intent(inout) :: profile
+      character(*), intent(in) :: label
+      integer(int64), intent(in) :: elements
+      integer(int64), parameter :: width=storage_size(0.0_wp)/8
+      integer :: idx
+      if (.not.present(profile)) return
+      if (elements<0.or.elements>huge(elements)/width) return
+      idx=counter_index(profile,label)
+      profile%counters(idx)%value=elements*width
+   end subroutine
 
    !> Track the most recent and maximum value (units depend on label).
    subroutine profile_metric(profile, label, value)

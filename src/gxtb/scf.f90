@@ -11,7 +11,8 @@ module xtb_gxtb_scf
    use xtb_gxtb_fixed, only : fixed_geometry,prepare_fixed,initial_fock,evaluate_fixed, &
       & matches_fixed_geometry,neutral_electrons
    use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop,profile_count,profile_metric, &
-      & profile_iteration
+      & profile_iteration,profile_set,profile_bytes
+   use, intrinsic :: iso_fortran_env, only : int64
    implicit none
    private
    public :: scf_options,scf_result,run_gxtb_scf,diis_weights,validate_response_reference
@@ -275,6 +276,14 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res,profile)
    factor=real(3-ns,wp)
    allocate(res%energies(limit),res%residual(limit),res%electrons(ns,limit),res%occupations(n,ns,limit))
    allocate(res%density(n,n,ns),res%coeff(n,n,ns),res%eps(n,ns),res%mixed(n,n,ns),raw(n,n,ns),m(n,n))
+   if (present(profile)) then
+      call profile_set(profile,'nao',n)
+      call profile_set(profile,'electrons',nint(nel))
+      call profile_set(profile,'spin_channels',ns)
+      call profile_bytes(profile,'density_bytes',size(res%density,kind=int64))
+      call profile_bytes(profile,'coeff_bytes',size(res%coeff,kind=int64))
+      call profile_bytes(profile,'fock_bytes',size(raw,kind=int64))
+   end if
    raw=spread(f0,3,ns)
    prev=0.0_wp
    kt=opts%temperature*kb

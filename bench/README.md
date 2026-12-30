@@ -132,6 +132,53 @@ checks timing-on versus timing-off identity, section counts, PBC and invalid
 inputs. `--large` adds Taxol. For a pre-change comparison pass the old `oxtb`
 as the second executable. No timings are release thresholds.
 
+## Resource and thread studies (Linux)
+
+`bench/tools/resource_study.py` runs one cold study per new output directory.
+It needs Python 3.10+, `/proc`, `pidfd_open` and CPU affinity support. Build the
+ordinary CLI and both opt-in probes above; no installation or new CLI flags are
+needed. Use a separate output directory for each build, method, axis and source.
+
+```bash
+b=/tmp/ox-gx-p1  # substitute a local Release build
+cmake --build "$b" --target oxtb oxtb-profile oxtb-gfn-profile
+python3 bench/tools/resource_study.py --build "$b" --axis scale --method gfn2 \
+    --copies 1 4 16 32 --interval-ms 1 --runs 5 --output bench/results/gfn2-size
+python3 bench/tools/resource_study.py --build "$b" --axis scale --method gxtb \
+    --source response --copies 1 2 4 --interval-ms 1 --output bench/results/response-size
+for axis in omp blas wait limit; do
+    python3 bench/tools/resource_study.py --build "$b" --axis "$axis" --runs 5 \
+        --output "bench/results/gfn2-$axis"
+done
+python3 bench/tools/resource_study.py --build "$b" --axis workers --runs 5 \
+    --input examples/structures/anthracene_maleic_anhydride/product.xyz \
+    --output bench/results/gfn2-workers
+python3 bench/tools/test_resource_study.py "$b"
+```
+
+- `scale` uses the profiling executables, one thread and a common prefix of a
+  4 Å water grid. Choose 1, 2, 4, 8, 16 or 32 copies. Start analytic Hessians
+  with `--copies 1` and estimate a budget before increasing size. Compare
+  only within one method and task. The g-xTB probe has tighter SCF settings
+  than the CLI. `root_ms` is internal probe time, not end-to-end latency.
+- `omp` and `blas` run CLI gradients, holding the other layer at 1. `wait`
+  compares ACTIVE and PASSIVE at the fixed OMP budget. `limit` holds the
+  pre-start BLAS pool at the budget and varies only `--blas-threads`.
+  `workers` runs numerical `--lvib` with both inner libraries at 1. Defaults:
+  Taxol for GFN gradients, water for workers and g-xTB. Override with a neutral
+  singlet `--input FILE.xyz`. Default levels 1/2/4/8 are trimmed to allowed
+  logical CPUs. `--budget N` selects the first N allowed CPUs for **all** rows;
+  use `taskset` to specify the mask. `--counts` selects explicit levels.
+- Each invocation writes `environment.json`, `samples.jsonl`, `summary.json`
+  and failed console logs. Probe `--version` is unsupported; the sibling CLI
+  version, if present, is separately identified. `readback` is parsed from
+  actual output; null means unavailable. Observed OS threads include idle pools.
+  The worker banner confirms the requested pool, not simultaneous utilization.
+- Trials alternate forward/reverse order. Warmups do not enter the median or
+  MAD. Incomplete, mismatched or failed sweeps exit nonzero without overall
+  ratios or fits. A single round is a smoke test. See the [measurements and
+  accounting limits](resource-study.md) before interpreting RSS or slopes.
+
 ## Specialized benchmarks
 
 `test/` checks numerical results. `bench/tools/bench_landscape.py` measures
