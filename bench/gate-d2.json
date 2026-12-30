@@ -1,0 +1,9 @@
+{
+  "objective": "D2: reduce cold GFN-FF single-point wall time on both large water grids at unchanged screening and precision",
+  "targets": ["water-grid-648-gfnff", "water-grid-1029-gfnff"],
+  "risk": "complex",
+  "minimum_pct": 10,
+  "memory_limit_pct": 5,
+  "runs": 7,
+  "warmup": 1
+}

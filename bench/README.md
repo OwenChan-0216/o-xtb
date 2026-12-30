@@ -107,7 +107,9 @@ measured overhead as a speedup. No timing value gates a test.
 single cold energy **and gradient** evaluation with the native GFN defaults,
 not the full property/printing pipeline. The ordinary CLI has no new flags.
 See [phase definitions and measurements](gfn-profile.md) and the
-[D1 GFN0 overlap and gradient study](d1-peeq.md).
+[D1 GFN0 overlap and gradient study](d1-peeq.md). For GFN-FF, see
+[D2 topology and hydrogen-bond workspaces](d2-gfnff.md), including the
+648- and 1029-atom cold single-point measurements.
 
 ```sh
 cmake --build build --target oxtb oxtb-gfn-profile

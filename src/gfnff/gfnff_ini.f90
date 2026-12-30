@@ -1,6 +1,7 @@
 ! This file is part of xtb.
 !
 ! Copyright (C) 2019-2020 Stefan Grimme
+! Modified by the o-xtb landscape task suite, 2026.
 !
 ! xtb is free software: you can redistribute it and/or modify it under
 ! the terms of the GNU Lesser General Public License as published by
@@ -503,18 +504,27 @@ subroutine gfnff_ini(env,pr,makeneighbor,mol,gen,param,topo,neigh,efield,accurac
           end do
         enddo
       end do
-      ! get the other 1,x neighbors with the direct neighbors from above
-      do k = 1, mol%n
-        do i = 1, mol%n
-           if (rabd(i, k) > gen%tdist_thr) cycle
-           do j = 1, mol%n
-              if (rabd(k, j) >  gen%tdist_thr) cycle !tdist_thr = 12.0
-              if (rabd(i, j) > (rabd(i, k) + rabd(k, j))) then
-                  rabd(i, j) =  rabd(i, k) + rabd(k, j) ! get at least 1,4 distances
-              end if
-           end do
-        end do
-      end do
+      ! Keep Floyd-Warshall pivot order. The symmetric, nonnegative matrix
+      ! cannot shorten the pivot row/column via k itself. Collect the eligible
+      ! endpoints once per pivot, then update in Fortran column order.
+      block
+         integer :: active(mol%n), nactive, ia, ja
+         do k = 1, mol%n
+            nactive = 0
+            do i = 1, mol%n
+               if (rabd(i,k) > gen%tdist_thr) cycle
+               nactive = nactive + 1
+               active(nactive) = i
+            end do
+            do ja = 1, nactive
+               j = active(ja)
+               do ia = 1, nactive
+                  i = active(ia)
+                  if (rabd(i,j) > rabd(i,k) + rabd(k,j)) rabd(i,j) = rabd(i,k) + rabd(k,j)
+               end do
+            end do
+         end do
+      end block
 
       do i=1,mol%n
         do j=1,i-1

@@ -1,5 +1,6 @@
 ! This file is part of xtb.
 ! SPDX-Identifier: LGPL-3.0-or-later
+! Modified by the o-xtb landscape task suite, 2026.
 !
 ! xtb is free software: you can redistribute it and/or modify it under
 ! the terms of the GNU Lesser General Public License as published by
@@ -32,6 +33,7 @@ subroutine collect_gfnff(testsuite)
       new_unittest("sp", test_gfnff_sp), &
       new_unittest("harmonic", test_gfnff_harmonic), &
       new_unittest("hb", test_gfnff_hb), &
+      new_unittest("hb-water-trimer", test_hb_water_trimer), &
       new_unittest("gbsa", test_gfnff_gbsa), &
       new_unittest("mindless", test_gfnff_mindless_basic), &
       new_unittest("mindless-solvation", test_gfnff_mindless_solvation), &
@@ -261,6 +263,49 @@ subroutine test_gfnff_hb(error)
    call mol%deallocate
 
 end subroutine test_gfnff_hb
+
+!> Asymmetric donor/acceptor network. Reference: dense GFN-FF at 13295bd,
+!! energy in Eh and Cartesian gradients in Eh/bohr.
+subroutine test_hb_water_trimer(error)
+   use xtb_mctc_accuracy, only : wp
+   use xtb_mctc_convert, only : aatoau
+   use xtb_type_environment, only : TEnvironment, init
+   use xtb_type_molecule, only : TMolecule, init
+   use xtb_type_restart, only : TRestart
+   use xtb_type_data, only : scc_results
+   use xtb_gfnff_calculator, only : TGFFCalculator, newGFFCalculator
+   type(error_type), allocatable, intent(out) :: error
+   type(TEnvironment) :: env
+   type(TMolecule) :: mol
+   type(TRestart) :: chk
+   type(scc_results) :: res
+   type(TGFFCalculator) :: calc
+   real(wp), parameter :: tol = 1.e-10_wp
+   real(wp), parameter :: xyz(3,9) = aatoau*reshape([ &
+      & 0._wp,0._wp,0._wp, 0.9572_wp,0._wp,0._wp, -0.24_wp,0.9273_wp,0._wp, &
+      & 2.78_wp,0.15_wp,0.12_wp, 3.7372_wp,0.15_wp,0.12_wp, 2.54_wp,1.0773_wp,0.12_wp, &
+      & 1.46_wp,2.61_wp,0.23_wp, 1._wp,1.8_wp,0.01_wp, 1.13_wp,3.1_wp,0.98_wp], [3,9])
+   real(wp) :: energy, g(3,9), sigma(3,3), gap
+   call init(env)
+   call init(mol,[8,1,1,8,1,1,8,1,1],xyz)
+   call newGFFCalculator(env,mol,calc,'.param_gfnff.xtb',.false.,printlevel=0,write_topology=.false.)
+   call env%checkpoint('Water trimer setup failed')
+   call check_(error,calc%topo%bond_hb_nr > 0)
+   if (allocated(error)) return
+   g=0.0_wp
+   sigma=0.0_wp
+   energy=0.0_wp
+   gap=0.0_wp
+   call calc%singlepoint(env,mol,chk,0,.false.,energy,g,sigma,gap,res)
+   call env%checkpoint('Water trimer gradient failed')
+   call check_(error,energy,-0.977144078772586_wp,thr=tol)
+   if (allocated(error)) return
+   call check_(error,norm2(g),0.069847096879436_wp,thr=tol)
+   if (allocated(error)) return
+   call check_(error,g(1,4),-0.001561634107302_wp,thr=tol)
+   if (allocated(error)) return
+   call check_(error,g(3,7),0.019712702958222_wp,thr=tol)
+end subroutine test_hb_water_trimer
 
 subroutine test_gfnff_gbsa(error)
    use xtb_mctc_accuracy, only : wp

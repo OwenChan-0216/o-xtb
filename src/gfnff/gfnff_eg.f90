@@ -206,7 +206,8 @@ subroutine gfnff_eg(env,mol,pr,n,ichrg,at,xyz,sigma,g,etot,res_gff, &
    real(wp), allocatable :: dist(:, :)
    real(wp) :: ds(3,3)
    real(wp) :: convF  !convergence factor alpha, aka ewald parameter 
-   logical, allocatable :: considered_ABH(:,:,:)
+   logical, allocatable :: considered_ABH(:,:)
+   integer, allocatable :: ah_slot(:)
    real(wp) :: mcf_ees, mcf_ehb, mcf_nrep, mcf_s8
    call profile_start(profile, profile_total, 'ff.energy_gradient.total')
       if (version == gffVersion%mcgfnff2023) then
@@ -595,10 +596,22 @@ endif
       endif
       deallocate(dcn, dcndr)
       allocate(dEdcn(n),source=0.0_wp)
-      allocate(considered_ABH(topo%hb_mapNAB,topo%hb_mapNAB,topo%hb_mapNH), source=.false.)
+      ! Only bonded (A,H) pairs can occur. Rows differing only in their
+      ! translation share one slot, just as in the atom-indexed triple mask.
+      allocate(ah_slot(topo%bond_hb_nr))
+      do i=1,topo%bond_hb_nr
+         ah_slot(i) = i
+         do j=1,i-1
+            if (all(topo%bond_hb_AH(1:2,j) == topo%bond_hb_AH(1:2,i))) then
+               ah_slot(i) = j
+               exit
+            end if
+         end do
+      end do
+      allocate(considered_ABH(topo%hb_mapNAB,topo%bond_hb_nr), source=.false.)
 
      !$omp parallel do default(none) reduction(+:g, ebond, sigma, dEdcn) &
-     !$omp shared(grab0, topo, neigh, param, rab0, rabdcn, xyz, at, hb_cn, hb_dcn, n, dhbcndL, considered_ABH) &
+     !$omp shared(grab0, topo, neigh, param, rab0, rabdcn, xyz, at, hb_cn, hb_dcn, n, dhbcndL, ah_slot, considered_ABH) &
      !$omp private(i, k, iat, jat, ij, rab, rij, drij, drijdcn, t8, dr, dum, yy, &
      !$omp& dx, dy, dz, t4, t5, t6, ati, atj, iTr)
       do i=1,neigh%nbond
@@ -615,7 +628,7 @@ endif
          drijdcn=rabdcn(:,i)
          if (neigh%nr_hb(i).ge.1) then
            call egbond_hb(i,iat,jat,iTr,rab,rij,drij,drijdcn,hb_cn,hb_dcn,n,at,xyz,&
-                &ebond,g,sigma,param,topo,neigh,dEdcn,dhbcndL,considered_ABH)
+                &ebond,g,sigma,param,topo,neigh,dEdcn,dhbcndL,ah_slot,considered_ABH)
          else
            call egbond(i,iat,jat,iTr,rab,rij,drij,drijdcn,n,at,xyz,ebond,g,sigma,neigh,rab0,dEdcn)
          end if
@@ -821,10 +834,10 @@ endif
          ! Number neighbors of C/N should be > 1 for carbonyl/nitro !
          ! get needed values for Carbonyl or Nitro case
          nbnbk=0
+         atnb=0
          if (at(k).eq.8.and.sum(neigh%nb(neigh%numnb,k,:)).eq.1) then
            nbk=0
            iTr=0 ! nbk is the first neighbor of k !
-           atnb=0
            call neigh%jth_nb(n,xyz,nbk,1,k,iTr)
            ! get iTrC and cycle if out of cutoff (the cutoff used in last getTransVec call)
            iTrDum=neigh%fTrSum(iTr,iTrk)
@@ -856,8 +869,12 @@ endif
          ! default !
          else
             nbb = sum(neigh%nb(neigh%numnb,k,:))
+            ! The general branch scatters directly into the thread's reduction.
             call abhgfnff_eg2new(n,j,k,l,iTrj,iTrk,nbb,at,xyz,topo%qa,sqrab,srab, &
-               & etmp,g5tmp,param,topo,neigh,sigma, mcf_ehb)
+               & etmp,g,param,topo,neigh,sigma, mcf_ehb)
+            ehb=ehb+etmp*mcf_ehb
+            nlist%hbe2(i)=etmp
+            cycle
          end if
          g=g+g5tmp*mcf_ehb
          ehb=ehb+etmp*mcf_ehb
@@ -1068,7 +1085,7 @@ end subroutine egbond
 !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
 subroutine egbond_hb(i,iat,jat,iTr,rab,rij,drij,drijdcn,hb_cn,hb_dcn,n,at,xyz,e,&
-                &g,sigma,param,topo,neigh,dEdcn,dhbcndL,considered_ABH)
+                &g,sigma,param,topo,neigh,dEdcn,dhbcndL,ah_slot,considered_ABH)
       implicit none
       !Dummy
       type(TGFFData), intent(in) :: param
@@ -1088,7 +1105,8 @@ subroutine egbond_hb(i,iat,jat,iTr,rab,rij,drij,drijdcn,hb_cn,hb_dcn,n,at,xyz,e,
       real*8,intent(in)    :: hb_cn(n)
       real*8,intent(in)    :: hb_dcn(3,n,n)
       real(wp), intent(in) :: dhbcndL(3,3,n)
-      logical, intent(inout)  :: considered_ABH(topo%hb_mapNAB,topo%hb_mapNAB,topo%hb_mapNH)! only consider ABH triplets once; indep of iTr
+      integer, intent(in) :: ah_slot(:)
+      logical, intent(inout) :: considered_ABH(:,:)
       real*8,intent(inout) :: e
       real*8,intent(inout) :: g(3,n)
       real*8,intent(inout) :: sigma(3,3)
@@ -1098,7 +1116,8 @@ subroutine egbond_hb(i,iat,jat,iTr,rab,rij,drij,drijdcn,hb_cn,hb_dcn,n,at,xyz,e,
       integer j,k
       integer jA,jH,iTrA,iTrH,iTrB
       integer hbH,hbB,hbA
-      integer mapA,mapB,mapH
+      integer mapB,slot
+      logical :: seen
       real*8 dr,dum
       real*8 dx,dy,dz,vrab(3),dg(3)
       real*8 yy,zz
@@ -1182,11 +1201,13 @@ subroutine egbond_hb(i,iat,jat,iTr,rab,rij,drij,drijdcn,hb_cn,hb_dcn,n,at,xyz,e,
                   hbB = topo%bond_hb_B(1,k,j)
                   iTrB= topo%bond_hb_B(2,k,j)
                  ! only add gradient one time per ABH triple (independent of iTrB)
-                  mapA=topo%hb_mapABH(hbA)
                   mapB=topo%hb_mapABH(hbB)
-                  mapH=topo%hb_mapABH(hbH)
-                 if(.not.considered_ABH(mapA,mapB,mapH)) then
-                   considered_ABH(mapA,mapB,mapH)=.true.
+                  slot=ah_slot(j)
+                  !$omp atomic capture
+                  seen=considered_ABH(mapB,slot)
+                  considered_ABH(mapB,slot)=.true.
+                  !$omp end atomic
+                 if(.not.seen) then
                    dg=hb_dcn(:,hbB,hbH)*zz
                    g(:,hbB)=g(:,hbB)-dg
                  endif
@@ -2335,17 +2356,20 @@ subroutine abhgfnff_eg2new(n,A,B,H,iTrA,iTrB,nbb,at,xyz,q,sqrab, &
       real*8 :: p_ab
 
       integer i,j,inb,iTr!,iTrDum!,ij,lina
+      integer :: atoms(3+nbb), images(nbb)
+      real(wp) :: local_grad(3,3+nbb)
       p_bh=1.d0+param%hbabmix
       p_ab=    -param%hbabmix
 
-      gdr    = 0
       energy = 0
-
+      atoms(1:3) = [A,B,H]
       call hbonds(A,B,ca,cb,param,topo)
 !     Neighbours of B
       do i=1,nbb
          inb=0; iTr=0 ! jth_nb output
          call neigh%jth_nb(n,xyz,inb,i,B,iTr) ! inb is the i-th nb of B when inb is shifted to iTr
+         atoms(i+3) = inb
+         images(i) = iTr
 !        compute distances
          vecDum = neigh%transVec(:,iTr)+neigh%transVec(:,iTrB)
          dranb(1:3,i) = (xyz(1:3,A)+neigh%transVec(1:3,iTrA)) -(xyz(1:3,inb)+vecDum)
@@ -2501,31 +2525,18 @@ subroutine abhgfnff_eg2new(n,A,B,H,iTrA,iTrB,nbb,at,xyz,q,sqrab, &
       end do
 
 !------------------------------------------------------------------------------
-      if(nbb.lt.1) then
-         gdr(1:3,A) = gdr(1:3,A) + ga(1:3)
-         gdr(1:3,B) = gdr(1:3,B) + gb(1:3)
-         gdr(1:3,H) = gdr(1:3,H) + gh(1:3)
-         sigma(:,1)=sigma(:,1)+mcf_ehb*ga(1)*(xyz(:,A)+neigh%transVec(1:3,iTrA))
-         sigma(:,2)=sigma(:,2)+mcf_ehb*ga(2)*(xyz(:,A)+neigh%transVec(1:3,iTrA))
-         sigma(:,3)=sigma(:,3)+mcf_ehb*ga(3)*(xyz(:,A)+neigh%transVec(1:3,iTrA))
-         sigma(:,1)=sigma(:,1)+mcf_ehb*gb(1)*(xyz(:,B)+neigh%transVec(1:3,iTrB))
-         sigma(:,2)=sigma(:,2)+mcf_ehb*gb(2)*(xyz(:,B)+neigh%transVec(1:3,iTrB))
-         sigma(:,3)=sigma(:,3)+mcf_ehb*gb(3)*(xyz(:,B)+neigh%transVec(1:3,iTrB))
-         sigma(:,1)=sigma(:,1)+mcf_ehb*gh(1)* xyz(:,H)
-         sigma(:,2)=sigma(:,2)+mcf_ehb*gh(2)* xyz(:,H)
-         sigma(:,3)=sigma(:,3)+mcf_ehb*gh(3)* xyz(:,H)
-         return
-      endif
-
-!------------------------------------------------------------------------------
-!     move gradients into place
-      gdr(1:3,A) = gdr(1:3,A) + ga(1:3)
-      gdr(1:3,B) = gdr(1:3,B) + gb(1:3)
-      gdr(1:3,H) = gdr(1:3,H) + gh(1:3)
-      do i=1,nbb
-         inb=0; iTr=0 ! jth_nb output
-         call neigh%jth_nb(n,xyz,inb,i,B,iTr) ! inb is the i-th nb of B when shifted to iTr
-         gdr(1:3,inb) = gdr(1:3,inb) + gnb(1:3,i)
+      ! Only A, B, H and B's neighbours receive a force. Multiple images
+      ! can refer to one atom: sum in the original order before scaling it.
+      local_grad(:,1) = ga
+      local_grad(:,2) = gb
+      local_grad(:,3) = gh
+      local_grad(:,4:) = gnb
+      do i=1,3+nbb
+         if (any(atoms(:i-1) == atoms(i))) cycle
+         do j=i+1,3+nbb
+            if (atoms(j) == atoms(i)) local_grad(:,i) = local_grad(:,i) + local_grad(:,j)
+         end do
+         gdr(:,atoms(i)) = gdr(:,atoms(i)) + local_grad(:,i)*mcf_ehb
       end do
 
       ! sigma according to gdr above
@@ -2539,8 +2550,8 @@ subroutine abhgfnff_eg2new(n,A,B,H,iTrA,iTrB,nbb,at,xyz,q,sqrab, &
       sigma(:,2)=sigma(:,2)+mcf_ehb*gh(2)* xyz(:,H)
       sigma(:,3)=sigma(:,3)+mcf_ehb*gh(3)* xyz(:,H)
       do i=1,nbb
-         inb=0; iTr=0 ! jth_nb output
-         call neigh%jth_nb(n,xyz,inb,i,B,iTr) ! inb is the i-th nb of B when shifted to iTr
+         inb=atoms(i+3)
+         iTr=images(i)
          vecDum = neigh%transVec(:,iTr)+neigh%transVec(:,iTrB)
          sigma(:,1)=sigma(:,1)+mcf_ehb*gnb(1,i)*(xyz(:,inb)+vecDum)
          sigma(:,2)=sigma(:,2)+mcf_ehb*gnb(2,i)*(xyz(:,inb)+vecDum)
