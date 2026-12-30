@@ -1,0 +1,9 @@
+{
+  "objective": "GFN2 cold single-point A/A negative control across two sizes",
+  "targets": ["adduct-gfn2-sp", "taxol-gfn2-sp"],
+  "risk": "complex",
+  "minimum_pct": 10,
+  "memory_limit_pct": 5,
+  "runs": 7,
+  "warmup": 1
+}

@@ -131,7 +131,7 @@ def execute(cmd, work, env, timeout):
     return code, elapsed, log
 
 
-def sample(out, case, role, exe, env, phase, index, timeout):
+def sample(out, case, role, exe, env, phase, index, timeout, *, runner=None):
     record = dict(id=case['id'], role=role, phase=phase, round=index, elapsed_ms=None,
                   returncode=None, status='failed', message='', observations={})
     with tempfile.TemporaryDirectory(prefix='oxtb-bench-') as tmp:
@@ -151,7 +151,7 @@ def sample(out, case, role, exe, env, phase, index, timeout):
         record['argv'] = cmd
         local = dict(env, HOME=tmp, USERPROFILE=tmp, XDG_CONFIG_HOME=tmp, XTBHOME=tmp)
         try:
-            code, ms, log = execute(cmd, work, local, timeout)
+            code, ms, log = (runner or execute)(cmd, work, local, timeout)
         except OSError as exc:
             record['message'] = str(exc)
             return record

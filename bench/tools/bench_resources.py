@@ -132,3 +132,24 @@ def run_measured(argv, cwd, env, timeout, interval_ms=5):
         "samples": samples,
         "timed_out": timed_out,
     }
+
+
+if __name__ == '__main__':
+    # Lightweight private launcher for decision_gate.py. Only measure this
+    # process's current RSS: its own wait4 high-water mark can predate exec.
+    import json
+    import sys
+
+    def resident_kib():
+        return int(Path('/proc/self/statm').read_text().split()[1]) * os.sysconf('SC_PAGE_SIZE') // 1024
+
+    # Start the actual monitor after importing its modules. A fresh fork
+    # avoids charging all the import-time file-backed pages to a small job.
+    # The monitor remains single-threaded and the job is its direct child.
+    monitor = os.fork()
+    if monitor:
+        sys.exit(os.waitstatus_to_exitcode(os.waitpid(monitor, 0)[1]))
+    before = resident_kib()
+    result = run_measured(sys.argv[2:], Path.cwd(), os.environ, float(sys.argv[1]))
+    result['launcher_peak_kib'] = max(before, resident_kib())
+    print(json.dumps(result))

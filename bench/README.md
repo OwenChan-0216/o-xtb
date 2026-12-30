@@ -179,6 +179,15 @@ python3 bench/tools/test_resource_study.py "$b"
   ratios or fits. A single round is a smoke test. See the [measurements and
   accounting limits](resource-study.md) before interpreting RSS or slopes.
 
+## Scientific and performance decision gate
+
+[Decision record, budgets and rollback criteria](performance-decisions.md).
+`tools/decision_gate.py` runs a predeclared set of positive cases, checks all
+scientific observations before estimating any benefit, and accounts for paired
+wall times and peak RSS. `gate-control.json` is a two-size A/A control.
+A `review` verdict requests independent scientific review; it never changes
+the executable, its defaults, or CI pass criteria.
+
 ## Specialized benchmarks
 
 `test/` checks numerical results. `bench/tools/bench_landscape.py` measures
