@@ -1,4 +1,6 @@
 [
+  {"id":"water-12-gxtb-grad","method":"gxtb","task":"grad","input":"bench/inputs/water-12.xyz","args":["--grad"]},
+  {"id":"water-24-gxtb-grad","method":"gxtb","task":"grad","input":"bench/inputs/water-24.xyz","args":["--grad"]},
   {"id":"methanol-gxtb-native-analytic","method":"gxtb","task":"hess","input":"bench/inputs/methanol.xyz","args":["--hess","--hess-source","analytic"]},
   {"id":"taxol-gfnff-sp-scale","method":"gfnff","task":"sp","input":"assets/inputs/xyz/taxol.xyz","args":["--sp"]},
   {"id":"adduct-gfn0-sp","method":"gfn0","task":"sp","input":"examples/structures/anthracene_maleic_anhydride/product.xyz","args":["--sp"]},

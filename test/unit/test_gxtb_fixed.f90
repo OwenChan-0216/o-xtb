@@ -51,11 +51,14 @@ subroutine dataset(error,path,last)
 end subroutine
 
 subroutine sample(error,u,maxima,expected_z)
+   use xtb_gxtb_fixed, only : fixed_parts,evaluate_parts,assemble_parts
    type(error_type), allocatable, intent(out) :: error
    integer, intent(in) :: u,expected_z
    real(wp), intent(inout) :: maxima(3)
    type(TEnvironment) :: env
    type(fixed_geometry) :: state
+   type(fixed_parts) :: parts
+   real(wp), allocatable :: raw(:,:,:),base(:,:),mag(:,:)
    real(wp), allocatable :: p(:,:),m(:,:),f(:,:,:),rf(:,:,:),xyz(:,:),v(:,:),fp(:,:,:)
    integer, allocatable :: z(:)
    integer :: n,nat,spin,i,j,k,t,nao,sign
@@ -88,6 +91,20 @@ subroutine sample(error,u,maxima,expected_z)
    call env%check(failed)
    call check(error,.not.failed)
    if (allocated(error)) return
+   call evaluate_parts(env,state,p,m,ep(:,0),parts)
+   call env%check(failed)
+   call check(error,.not.failed)
+   if (allocated(error)) return
+   allocate(raw(n,n,spin+1))
+   call assemble_parts(state,parts,raw)
+   base=sum(f(:,:,:6),dim=3)+sum(f(:,:,8:14),dim=3)
+   mag=f(:,:,7)+f(:,:,15)+f(:,:,16)
+   call check(error,all(ep(:,0)==e).and.all(raw(:,:,1)==base+mag))
+   if (allocated(error)) return
+   if (spin==1) then
+      call check(error,all(raw(:,:,2)==base-mag))
+      if (allocated(error)) return
+   end if
    do k=1,16
       df(k)=maxval(abs(f(:,:,k)-rf(:,:,k)))
       call check(error,maxval(abs(f(:,:,k)-transpose(f(:,:,k))))<1.e-12_wp)

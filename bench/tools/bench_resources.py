@@ -10,11 +10,17 @@ Unavailable metrics are ``None`` rather than zero.
 """
 
 import os
-from pathlib import Path
 import select
 import signal
 import subprocess
 import time
+
+
+def _read_proc(path):
+    # Avoid importing pathlib in the small-job launcher: its resident pages
+    # can exceed the peak of a 12-atom gradient. Keep the RSS guard below.
+    with open(path, encoding='ascii', errors='replace') as stream:
+        return stream.read()
 
 
 def _proc_snapshot(leader_pid):
@@ -28,13 +34,13 @@ def _proc_snapshot(leader_pid):
         pid = pending.pop()
         if pid in members:
             continue
-        proc = Path("/proc", str(pid))
+        proc = f'/proc/{pid}'
         try:
-            children = (proc / "task" / str(pid) / "children").read_text().split()
-            statm = (proc / "statm").read_text().split()
+            children = _read_proc(f'{proc}/task/{pid}/children').split()
+            statm = _read_proc(f'{proc}/statm').split()
             rss_pages[pid] = int(statm[1])
             if pid == leader_pid:
-                for line in (proc / "status").read_text().splitlines():
+                for line in _read_proc(f'{proc}/status').splitlines():
                     if line.startswith("Threads:"):
                         threads = int(line.split()[1])
                         break
@@ -58,13 +64,13 @@ def run_measured(argv, cwd, env, timeout, interval_ms=5):
     """
     if not isinstance(argv, list) or not argv or any(not isinstance(arg, str) for arg in argv):
         raise ValueError("argv must be a non-empty list of strings")
-    cwd = Path(cwd)
+    cwd = os.fspath(cwd)
     if timeout <= 0 or interval_ms <= 0:
         raise ValueError("timeout and interval_ms must be positive")
     env = dict(env)
-    output_path = cwd / "console.log"
+    output_path = os.path.join(cwd, 'console.log')
     started = time.monotonic()
-    with output_path.open("wb") as output:
+    with open(output_path, 'wb') as output:
         process = subprocess.Popen(argv, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL,
                                    stdout=output, stderr=subprocess.STDOUT,
                                    start_new_session=True, close_fds=True)
@@ -141,7 +147,7 @@ if __name__ == '__main__':
     import sys
 
     def resident_kib():
-        return int(Path('/proc/self/statm').read_text().split()[1]) * os.sysconf('SC_PAGE_SIZE') // 1024
+        return int(_read_proc('/proc/self/statm').split()[1]) * os.sysconf('SC_PAGE_SIZE') // 1024
 
     # Start the actual monitor after importing its modules. A fresh fork
     # avoids charging all the import-time file-backed pages to a small job.
@@ -150,6 +156,6 @@ if __name__ == '__main__':
     if monitor:
         sys.exit(os.waitstatus_to_exitcode(os.waitpid(monitor, 0)[1]))
     before = resident_kib()
-    result = run_measured(sys.argv[2:], Path.cwd(), os.environ, float(sys.argv[1]))
+    result = run_measured(sys.argv[2:], os.getcwd(), os.environ, float(sys.argv[1]))
     result['launcher_peak_kib'] = max(before, resident_kib())
     print(json.dumps(result))

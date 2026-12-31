@@ -69,6 +69,9 @@ work=$(mktemp -d)
 
 `oxtb-profile INPUT.xyz SOURCE UHF on|off` accepts a neutral gas-phase XYZ
 and a nonnegative unpaired-electron count. Use a fresh directory per run.
+For the 12- and 24-atom cold gradient comparison, see the
+[D3 workspace study](d3-workspace.md) and `gate-d3.json`.
+
 Sources: `gradient`, `numerical`, `response`, `analytic`. Fixed benchmark
 settings: cold start, 0 K, accuracy 1e-7, displacement 0.005 bohr where
 applicable. These are **not** the defaults of every CLI task. There is no

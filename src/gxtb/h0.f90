@@ -130,7 +130,7 @@ subroutine one_electron(env,z,xyz,cn,b,ints,h,p,dip,response)
    real(wp), allocatable, intent(out) :: h(:,:,:)
    type(gxtb_cgto) :: proj
    real(wp) :: block(10,7,7),aniso(3,b%nat),se(b%nsh),v(3),r,k(3),x,pa,pb,ks,alpha
-   real(wp), allocatable :: sp(:,:),bar(:,:)
+   real(wp), allocatable :: sp(:,:),bar(:,:),dsp(:,:,:)
    real(wp) :: dr(10,7,7,3),di(10,7,7),dj(10,7,7),ds(b%nsh),dv(3),dx,dd(3),fac,rad,g(3),adj(7,7)
    integer :: axis
    integer :: a,c,i,j,l,m,u,w,ni,nj,t,np
@@ -155,6 +155,8 @@ subroutine one_electron(env,z,xyz,cn,b,ints,h,p,dip,response)
          return
       end if
       allocate(response%grad(3,b%nat),response%wc(b%nat),response%ws(b%nat),response%wh(b%nat),bar(b%nao,7))
+      ! Hold only one ACP projector's three Cartesian and one charge partials.
+      allocate(dsp(b%nao,7,4))
       response%grad=0.0_wp; response%wc=0.0_wp; response%ws=0.0_wp; response%wh=0.0_wp
    end if
    do i=1,b%nsh
@@ -207,7 +209,7 @@ subroutine one_electron(env,z,xyz,cn,b,ints,h,p,dip,response)
                ks=0.5_wp*(pg_h0_kshell(l+1)+pg_h0_kshell(m+1))
                if (l+m==5) ks=ks*1.5_wp
                if (present(response)) then
-                  call gxtb_shell_pair(env,b%h0(i),b%h0(j),-v,block,dr,di,dj)
+                  call gxtb_shell_pair(env,b%h0(i),b%h0(j),-v,dr=dr,dqi=di,dqj=dj,overlap=block(1,:,:))
                else
                   call gxtb_shell_pair(env,b%h0(i),b%h0(j),-v,block)
                end if
@@ -256,10 +258,19 @@ subroutine one_electron(env,z,xyz,cn,b,ints,h,p,dip,response)
          do i=1,b%nsh
             v=xyz(:,b%shell_atom(i))-xyz(:,a)
             if (norm2(v)>b%cutoff) cycle
-            call gxtb_shell_pair(env,b%scf(i),proj,v,block)
-            call env%check(failed)
-            if (failed) return
-            sp(b%first_ao(i):b%first_ao(i+1)-1,:np)=block(1,:2*b%scf(i)%l+1,:np)
+            u=b%first_ao(i); ni=2*b%scf(i)%l+1
+            if (present(response)) then
+               call gxtb_shell_pair(env,b%scf(i),proj,v,dr=dr,dqi=di,overlap=block(1,:,:))
+               call env%check(failed)
+               if (failed) return
+               dsp(u:u+ni-1,:np,:3)=dr(1,:ni,:np,:)
+               dsp(u:u+ni-1,:np,4)=di(1,:ni,:np)
+            else
+               call gxtb_shell_pair(env,b%scf(i),proj,v,block)
+               call env%check(failed)
+               if (failed) return
+            end if
+            sp(u:u+ni-1,:np)=block(1,:ni,:np)
          end do
          if (present(response)) then
             bar(:,:np)=2*acp_level(t,z(a))*matmul(p,sp(:,:np))
@@ -267,14 +278,11 @@ subroutine one_electron(env,z,xyz,cn,b,ints,h,p,dip,response)
                c=b%shell_atom(i)
                v=xyz(:,c)-xyz(:,a)
                if (norm2(v)>b%cutoff) cycle
-               call gxtb_shell_pair(env,b%scf(i),proj,v,block,dr,di)
-               call env%check(failed)
-               if (failed) return
                u=b%first_ao(i); ni=2*b%scf(i)%l+1
-               response%ws(c)=response%ws(c)+sum(bar(u:u+ni-1,:np)*di(1,:ni,:np))
+               response%ws(c)=response%ws(c)+sum(bar(u:u+ni-1,:np)*dsp(u:u+ni-1,:np,4))
                if (a==c) cycle
                do axis=1,3
-                  dv(axis)=sum(bar(u:u+ni-1,:np)*dr(1,:ni,:np,axis))
+                  dv(axis)=sum(bar(u:u+ni-1,:np)*dsp(u:u+ni-1,:np,axis))
                end do
                response%grad(:,c)=response%grad(:,c)+dv
                response%grad(:,a)=response%grad(:,a)-dv

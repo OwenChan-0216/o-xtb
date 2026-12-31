@@ -25,6 +25,7 @@ subroutine shell_response(error)
    type(gxtb_cgto) :: a,b,ap,bp
    real(wp), parameter :: r(3)=[1.31_wp,-0.43_wp,0.73_wp], qi=-0.15_wp, qj=0.35_wp
    real(wp) :: v(10,7,7), g(10,7,7,3), di(10,7,7), dj(10,7,7)
+   real(wp) :: overlap(7,7)
    real(wp) :: samples(10,7,7,-2:2), fd(10,7,7), exact(10,7,7), x(3), scale, h
    integer :: i,j,k,m,t
    logical :: failed
@@ -35,7 +36,9 @@ subroutine shell_response(error)
       call contract_gxtb_shell(env,el%shell(i),scale,qi,a)
       do j=1,4
          call contract_gxtb_shell(env,el%shell(j),1.0_wp,qj,b)
-         call gxtb_shell_pair(env,a,b,r,v,g,di,dj)
+         call gxtb_shell_pair(env,a,b,r,v,g,di,dj,overlap=overlap)
+         call check(error,maxval(abs(overlap-v(1,:,:)))<1.e-14_wp)
+         if (allocated(error)) return
          call check(error,maxval(abs(v(5,:,:)+v(7,:,:)+v(10,:,:)))<1.e-12_wp)
          if (allocated(error)) return
          do k=1,5

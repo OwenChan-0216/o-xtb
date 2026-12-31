@@ -119,6 +119,13 @@ def validate_profile(profile, source, n_atoms, label):
     if source in ('analytic', 'response'):
         if by_name['response.cpks_total']['calls'] != expected['response_columns']:
             raise AssertionError(f'{label}: incomplete response timing')
+    if source in ('gradient', 'numerical'):
+        gradients = 1 if source == 'gradient' else 6*n_atoms
+        for name in ('fixed.basis', 'fixed.moments_s_d_q', 'gradient.contraction'):
+            if by_name[name]['calls'] != gradients:
+                raise AssertionError(f'{label}: unexpected preparation or gradient count: {name}')
+        if {'gradient.basis', 'gradient.moments_s_d_q'} & by_name.keys():
+            raise AssertionError(f'{label}: redundant gradient preparation')
     if source != 'gradient' and by_name['modes.eigensolve']['calls'] != 1:
         raise AssertionError(f'{label}: expected one mode solve')
     for key, amount in expected.items():

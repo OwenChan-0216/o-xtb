@@ -83,20 +83,25 @@ end subroutine project
 !> dr(:,:,:,k) is d/dRi(k) including the moving origin at fixed charges;
 !> d/dRj is its negative. dqi and dqj are independent q_eff partials (per e).
 !> Unused rows/columns are zero. Only primitive screening applies here.
-subroutine gxtb_shell_pair(env,ci,cj,vec,block,dr,dqi,dqj,screen_r2)
+subroutine gxtb_shell_pair(env,ci,cj,vec,block,dr,dqi,dqj,screen_r2,overlap)
    type(TEnvironment), intent(inout) :: env
    type(gxtb_cgto), intent(in) :: ci,cj
    real(wp), intent(in) :: vec(3)
-   real(wp), intent(out) :: block(10,7,7)
+   !> Leave absent when the value was already consumed and only partials are needed.
+   real(wp), optional, intent(out) :: block(10,7,7)
    real(wp), optional, intent(out) :: dr(10,7,7,3),dqi(10,7,7),dqj(10,7,7)
    !> Undisplaced squared separation (bohr**2) for local curvature stencils.
    real(wp), optional, intent(in) :: screen_r2
+   !> S only, from the same primitive pass as dr. Unlike D/Q, S is
+   !! independent of the moment origin used by get_grad_multiint.
+   real(wp), optional, intent(out) :: overlap(7,7)
    real(wp) :: cut,r2
    integer :: ni,nj,mi,mj,axis, np(2*maxcart), pc(2*maxcart)
    real(wp) :: ti(maxsph,maxcart),tj(maxsph,maxcart),alpha(2*nprim),coeff(2*nprim)
    real(wp) :: cart(10,maxcart,maxcart),g(3,19,maxcart,maxcart),a,b
 
-   block = 0.0_wp
+   if (present(overlap)) overlap = 0.0_wp
+   if (present(block)) block = 0.0_wp
    if (present(dr)) dr = 0.0_wp
    if (present(dqi)) dqi = 0.0_wp
    if (present(dqj)) dqj = 0.0_wp
@@ -133,10 +138,32 @@ subroutine gxtb_shell_pair(env,ci,cj,vec,block,dr,dqi,dqj,screen_r2)
    pc(ni+1:) = nprim
    alpha = [ci%alpha,cj%alpha]
    coeff = [ci%coeff,cj%coeff]
-   call moments(block)
-   if (present(dr)) then
+   if (present(block)) call moments(block)
+   if (present(dr).or.present(overlap)) then
       ! shiftintg in xtb_intgrad writes all 19 slots, even for s-s.
       call get_grad_multiint(0,ni,ni,nj,ci%l,cj%l,vec,origin,cut,np,pc,alpha,coeff,cart,g)
+      if (present(overlap)) then
+         ! Match project()'s sparse transform and summation order.
+         block
+            integer :: i,j,k
+            real(wp) :: work(maxsph,maxcart)
+            work=0.0_wp
+            do i=1,mi
+               do k=1,ni
+                  if (ti(i,k)==0.0_wp) cycle
+                  work(i,:nj)=work(i,:nj)+ti(i,k)*cart(1,:nj,k)
+               end do
+            end do
+            do j=1,mj
+               do k=1,nj
+                  if (tj(j,k)==0.0_wp) cycle
+                  overlap(:mi,j)=overlap(:mi,j)+tj(j,k)*work(:mi,k)
+               end do
+            end do
+         end block
+      end if
+   end if
+   if (present(dr)) then
       do axis=1,3
          cart(1,:nj,:ni) = g(axis,1,:nj,:ni)
          cart(2:10,:nj,:ni) = g(axis,11:19,:nj,:ni)

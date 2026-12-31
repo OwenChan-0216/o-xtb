@@ -6,6 +6,7 @@ module xtb_gxtb_gradient
    use xtb_mctc_blas, only : mctc_gemm
    use xtb_type_environment, only : TEnvironment
    use xtb_gxtb_scf, only : scf_options,scf_result,run_gxtb_scf
+   use xtb_gxtb_fixed, only : gradient_workspace
    use xtb_gxtb_geometry, only : gxtb_geometry,prepare_gxtb_geometry,geometry_gradient
    use xtb_gxtb_basis, only : gxtb_basis,build_gxtb_basis
    use xtb_gxtb_matrices, only : gxtb_moments,build_gxtb_moments
@@ -30,15 +31,17 @@ subroutine run_gxtb_gradient(env,z,xyz,charge,opts,res,grad,profile)
    type(scf_result), intent(out) :: res
    real(wp), allocatable, intent(out) :: grad(:,:)
    type(profile_context), optional, target, intent(inout) :: profile
+   type(gradient_workspace), target :: workspace
    type(profile_scope) :: scope
    logical :: failed
    call profile_start(profile,scope,'gradient.scf')
-   call run_gxtb_scf(env,z,xyz,charge,opts,res,profile)
+   call run_gxtb_scf(env,z,xyz,charge,opts,res,profile,workspace)
    call profile_stop(scope)
    call env%check(failed)
    if (failed) return
    call gradient_shared(env,z,xyz,charge,res%input_density,res%density,res%density,grad, &
-      & coeff=res%coeff,eps=res%eps,occupations=res%occupations,iteration=res%iterations,profile=profile)
+      & coeff=res%coeff,eps=res%eps,occupations=res%occupations,iteration=res%iterations, &
+      & profile=profile,workspace=workspace)
 end subroutine
 
 !> Analytic gradient for supplied spin-resolved density and positive energy-weighted density.
@@ -70,7 +73,7 @@ end subroutine
 
 !> Shared derivative path; the original SCF route supplies distinct potential and energy densities.
 subroutine gradient_shared(env,z,xyz,charge,potential_density,energy_density,weighted, &
-      & grad,dipole,coeff,eps,occupations,iteration,profile)
+      & grad,dipole,coeff,eps,occupations,iteration,profile,workspace)
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),charge,potential_density(:,:,:),energy_density(:,:,:),weighted(:,:,:)
@@ -79,10 +82,14 @@ subroutine gradient_shared(env,z,xyz,charge,potential_density,energy_density,wei
    real(wp), optional, intent(in) :: coeff(:,:,:),eps(:,:),occupations(:,:,:)
    integer, optional, intent(in) :: iteration
    type(profile_context), optional, target, intent(inout) :: profile
+   type(gradient_workspace), optional, target, intent(in) :: workspace
    type(profile_scope) :: scope,part
-   type(gxtb_geometry) :: g
-   type(gxtb_basis) :: b
-   type(gxtb_moments) :: ints
+   type(gxtb_geometry), target :: local_g
+   type(gxtb_basis), target :: local_b
+   type(gxtb_moments), target :: local_ints
+   type(gxtb_geometry), pointer :: g
+   type(gxtb_basis), pointer :: b
+   type(gxtb_moments), pointer :: ints
    type(moment_state) :: now,pot
    type(h0_response) :: h
    real(wp), allocatable :: p(:,:),m(:,:),ds(:,:),tmp(:,:),f(:,:,:),fm(:,:,:),vsh(:)
@@ -90,17 +97,24 @@ subroutine gradient_shared(env,z,xyz,charge,potential_density,energy_density,wei
    integer :: n,i,j,s,a,c
    logical :: failed
    call profile_start(profile,scope,'gradient.initialization')
-   call prepare_gxtb_geometry(env,z,xyz,charge,g,profile)
-   call env%check(failed)
-   if (failed) return
-   call profile_start(profile,part,'gradient.basis')
-   call build_gxtb_basis(env,z,g%q,g%basis_cn,b)
-   call profile_stop(part)
-   call env%check(failed)
-   if (failed) return
-   call profile_start(profile,part,'gradient.moments_s_d_q')
-   call build_gxtb_moments(env,b,xyz,ints)
-   call profile_stop(part)
+   if (present(workspace)) then
+      g=>workspace%g
+      b=>workspace%b; ints=>workspace%ints
+   else
+      g=>local_g
+      b=>local_b; ints=>local_ints
+      call prepare_gxtb_geometry(env,z,xyz,charge,g,profile)
+      call env%check(failed)
+      if (failed) return
+      call profile_start(profile,part,'gradient.basis')
+      call build_gxtb_basis(env,z,g%q,g%basis_cn,b)
+      call profile_stop(part)
+      call env%check(failed)
+      if (failed) return
+      call profile_start(profile,part,'gradient.moments_s_d_q')
+      call build_gxtb_moments(env,b,xyz,ints)
+      call profile_stop(part)
+   end if
    call profile_stop(scope)
    call env%check(failed)
    if (failed) return
@@ -195,7 +209,7 @@ subroutine contract_moments(env,b,xyz,p,ds,vd,vq,h)
    type(gxtb_basis), intent(in) :: b
    real(wp), intent(in) :: xyz(:,:),p(:,:),ds(:,:),vd(:,:),vq(:,:)
    type(h0_response), intent(inout) :: h
-   real(wp) :: v(3),dv(3),block(10,7,7),dr(10,7,7,3),di(10,7,7),dj(10,7,7),w(10,7,7)
+   real(wp) :: v(3),dv(3),dr(10,7,7,3),di(10,7,7),dj(10,7,7),w(10,7,7)
    integer :: i,j,a,c,u,t,ii,jj,k
    logical :: failed
    do i=1,b%nsh
@@ -204,7 +218,7 @@ subroutine contract_moments(env,b,xyz,p,ds,vd,vq,h)
          c=b%shell_atom(j)
          v=xyz(:,a)-xyz(:,c)
          if (dot_product(v,v)>b%cutoff**2) cycle
-         call gxtb_shell_pair(env,b%scf(i),b%scf(j),v,block,dr,di,dj)
+         call gxtb_shell_pair(env,b%scf(i),b%scf(j),v,dr=dr,dqi=di,dqj=dj)
          call env%check(failed)
          if (failed) return
          w=0.0_wp

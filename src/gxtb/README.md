@@ -90,6 +90,13 @@ linear scale. Primitive coefficients are **not** normalized contractions.
 
 ## Analytic gradient
 
+[Workspace lifetime and checks](../../bench/d3-workspace.md): the optional
+trailing `run_gxtb_scf` workspace is an output for one gradient, not a restart.
+Only consume it after convergence. `release_fixed` moves basis and moments
+and invalidates the source snapshot. `assemble_parts` consumes the scratch
+of one successful `evaluate_parts` call with the same state; use
+`evaluate_fixed` to retain the full decomposition instead.
+
 `xtb_gxtb_gradient::run_gxtb_gradient(env,z,xyz,charge,opts,res,grad)` runs
 one cold SCF using the inputs described below. On success `grad(3,n)` is
 the Cartesian energy derivative in Eh/bohr, **not** the force. Check `env`

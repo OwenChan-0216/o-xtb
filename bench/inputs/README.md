@@ -4,6 +4,9 @@ All coordinates in `bench/inputs/*.xyz` are in Angstrom (the standard XYZ conven
 The charge and spin stated here are supplied by the corresponding manifest case's CLI
 arguments where needed; XYZ itself does not encode them.
 
+- `water-12.xyz` and `water-24.xyz`: frozen outputs of
+  `bench_scaling.water_cluster(4)` and `(8)`, neutral singlets on the same
+  4 Å grid. These are fixed geometries for g-xTB gradients, not minima.
 - `water.xyz`: hand-authored three-atom H2O geometry, neutral singlet, O at the
   origin and H atoms at (0, ±0.757, 0.586) Å. It is a compact smoke-test geometry,
   not a claimed equilibrium structure. Used for the five-method SP set and other

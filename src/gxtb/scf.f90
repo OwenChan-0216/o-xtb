@@ -8,7 +8,7 @@ module xtb_gxtb_scf
    use xtb_mctc_blas, only : mctc_gemm
    use xtb_mctc_lapack, only : lapack_sygv,lapack_getrf,lapack_getrs
    use xtb_type_environment, only : TEnvironment
-   use xtb_gxtb_fixed, only : fixed_geometry,prepare_fixed,initial_fock,evaluate_fixed, &
+   use xtb_gxtb_fixed, only : fixed_geometry,gradient_workspace,prepare_fixed,release_fixed,initial_fock,evaluate_fixed, &
       & matches_fixed_geometry,neutral_electrons
    use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop,profile_count,profile_metric, &
       & profile_iteration,profile_set,profile_bytes
@@ -225,17 +225,20 @@ end subroutine
 
 !> Cold-start g-xTB 2.0.1 SCF. xyz is in bohr, charge in e and temperature
 !> in K. Nonconvergence sets env error and retains the diagnostic trace.
-subroutine run_gxtb_scf(env,z,xyz,charge,opts,res,profile)
+subroutine run_gxtb_scf(env,z,xyz,charge,opts,res,profile,workspace)
+   use xtb_gxtb_fixed, only : fixed_parts,evaluate_parts,assemble_parts
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),charge
    type(scf_options), intent(in) :: opts
    type(scf_result), intent(out) :: res
    type(profile_context), optional, target, intent(inout) :: profile
+   type(gradient_workspace), optional, target, intent(out) :: workspace
    type(profile_scope) :: scope,part
    type(fixed_geometry) :: state
    type(mixer) :: hist
-   real(wp), allocatable :: f0(:,:),raw(:,:,:),f(:,:,:),p(:,:),m(:,:),spin(:,:)
+   type(fixed_parts) :: parts
+   real(wp), allocatable :: f0(:,:),raw(:,:,:),p(:,:),m(:,:)
    real(wp) :: neutral,nel,target(2),kt,ts,prev,de,factor
    integer :: n,ns,s,it,limit,uhf
    logical :: failed,emet,rmet
@@ -251,7 +254,11 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res,profile)
       return
    end if
    call profile_start(profile,scope,'scf.initialization')
-   call prepare_fixed(env,z,xyz,charge,state,n,res%core,profile)
+   if (present(workspace)) then
+      call prepare_fixed(env,z,xyz,charge,state,n,res%core,profile,workspace%g)
+   else
+      call prepare_fixed(env,z,xyz,charge,state,n,res%core,profile)
+   end if
    call env%check(failed)
    if (failed) return
    call profile_start(profile,part,'scf.initial_fock')
@@ -311,7 +318,7 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res,profile)
       m=0.0_wp
       if (ns==2) m=res%density(:,:,1)-res%density(:,:,2)
       call profile_start(profile,part,'scf.fixed_evaluation')
-      call evaluate_fixed(env,state,p,m,res%terms,f,profile)
+      call evaluate_parts(env,state,p,m,res%terms,parts,profile)
       call profile_stop(part)
       call env%check(failed)
       if (failed) return
@@ -334,17 +341,13 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res,profile)
          res%atoms=z; res%coordinates=xyz; res%resolved_uhf=uhf
          res%charge=charge; res%temperature=opts%temperature
          res%occupation_tol=opts%occupation_tol
+         if (present(workspace)) call release_fixed(state,workspace)
          call profile_stop(scope)
          return
       end if
       hist%enabled=hist%enabled.or.it>=3.or.abs(de)<1.e-12_wp
       call profile_start(profile,part,'scf.assemble_fock')
-      raw(:,:,1)=sum(f(:,:,:6),dim=3)+sum(f(:,:,8:14),dim=3)
-      if (ns==2) then
-         spin=f(:,:,7)+f(:,:,15)+f(:,:,16)
-         raw(:,:,2)=raw(:,:,1)-spin
-         raw(:,:,1)=raw(:,:,1)+spin
-      end if
+      call assemble_parts(state,parts,raw)
       call profile_stop(part)
       call profile_stop(scope)
    end do

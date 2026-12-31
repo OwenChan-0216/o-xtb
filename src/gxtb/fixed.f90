@@ -17,6 +17,15 @@ module xtb_gxtb_fixed
    implicit none
    private
    public :: fixed_geometry,prepare_fixed,evaluate_fixed,initial_fock
+   public :: gradient_workspace,release_fixed
+   public :: fixed_parts,evaluate_parts,assemble_parts
+
+   !> Density-dependent Fock contributions (Eh). The constant H0 terms
+   !! already live in fixed_geometry; the ATM density derivative is zero.
+   type :: fixed_parts
+      private
+      real(wp), allocatable :: first(:,:,:),d4(:,:),fp(:,:,:),fm(:,:,:)
+   end type
    public :: fixed_kernel,apply_gxtb_kernel,matches_fixed_geometry,neutral_electrons
    !> Consistent geometry snapshot. Rebuild for a change of coordinates or charge.
    type :: fixed_geometry
@@ -24,14 +33,22 @@ module xtb_gxtb_fixed
       real(wp) :: charge=0.0_wp
       integer, allocatable :: z(:)
       real(wp), allocatable :: xyz(:,:),scale(:,:),h(:,:,:),eeq(:)
-      type(gxtb_basis) :: b
-      type(gxtb_moments) :: ints
+      type(gxtb_basis), allocatable :: b
+      type(gxtb_moments), allocatable :: ints
+   end type
+
+   !> Single-evaluation handoff from SCF to its gradient, in atomic units.
+   !! No electronic state, persistent cache or cross-geometry reuse.
+   type :: gradient_workspace
+      type(gxtb_geometry) :: g
+      type(gxtb_basis), allocatable :: b
+      type(gxtb_moments), allocatable :: ints
    end type
 contains
 
 !> Prepare the one-electron matrices for xyz in bohr and total charge in e.
 !> Return the AO dimension and separate, density-independent core increment (Eh).
-subroutine prepare_fixed(env,z,xyz,charge,state,nao,core,profile)
+subroutine prepare_fixed(env,z,xyz,charge,state,nao,core,profile,geometry)
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),charge
@@ -39,15 +56,20 @@ subroutine prepare_fixed(env,z,xyz,charge,state,nao,core,profile)
    integer, intent(out) :: nao
    real(wp), intent(out) :: core
    type(profile_context), optional, target, intent(inout) :: profile
+   type(gxtb_geometry), optional, target, intent(out) :: geometry
    type(profile_scope) :: scope,part
-   type(gxtb_geometry) :: g
+   type(gxtb_geometry), target :: local_geometry
+   type(gxtb_geometry), pointer :: g
    logical :: failed
    nao=0
    core=0.0_wp
+   g => local_geometry
+   if (present(geometry)) g => geometry
    call profile_start(profile,scope,'fixed.initialization')
    call prepare_gxtb_geometry(env,z,xyz,charge,g,profile)
    call env%check(failed)
    if (failed) return
+   allocate(state%b,state%ints)
    call profile_start(profile,part,'fixed.basis')
    call build_gxtb_basis(env,z,g%q,g%basis_cn,state%b)
    call profile_stop(part)
@@ -74,11 +96,22 @@ subroutine prepare_fixed(env,z,xyz,charge,state,nao,core,profile)
    call profile_stop(scope)
 end subroutine
 
+!> Transfer the basis and AO moments without copying and retire the snapshot.
+!! workspace%g was prepared by the same prepare_fixed call.
+subroutine release_fixed(state,workspace)
+   type(fixed_geometry), intent(inout) :: state
+   type(gradient_workspace), intent(inout) :: workspace
+   call move_alloc(state%b,workspace%b)
+   call move_alloc(state%ints,workspace%ints)
+   if (allocated(state%z)) deallocate(state%z)
+end subroutine
+
 !> Reference valence population (electrons), including fractional table remainders.
 real(wp) function neutral_electrons(state) result(neutral)
    type(fixed_geometry), intent(in) :: state
    integer :: i,a
    neutral=0.0_wp
+   if (.not.allocated(state%z)) return
    associate(b=>state%b)
       do i=1,b%nsh
          a=b%shell_atom(i)
@@ -142,8 +175,53 @@ subroutine evaluate_fixed(env,state,p,m,e,f,profile)
    real(wp), intent(out) :: e(14)
    real(wp), allocatable, intent(out) :: f(:,:,:)
    type(profile_context), optional, target, intent(inout) :: profile
+   type(fixed_parts) :: parts
+   logical :: failed
+   integer :: n
+   call evaluate_parts(env,state,p,m,e,parts,profile)
+   call env%check(failed)
+   if (failed) return
+   n=state%b%nao
+   allocate(f(n,n,16))
+   f(:,:,:7)=parts%first
+   f(:,:,8:10)=state%h
+   f(:,:,11)=parts%d4
+   f(:,:,12)=0.0_wp
+   f(:,:,13:14)=parts%fp
+   f(:,:,15:16)=parts%fm
+end subroutine
+
+!> Assemble the spin Fock matrices in Eh, consuming the SCF scratch.
+!! Preserve both original SUM ranges and spin addition order. The first
+!! seven slots can be overwritten once their scalar and spin sums are saved.
+subroutine assemble_parts(state,parts,raw)
+   type(fixed_geometry), intent(in) :: state
+   type(fixed_parts), intent(inout) :: parts
+   real(wp), intent(out) :: raw(:,:,:)
+   raw(:,:,1)=sum(parts%first(:,:,:6),dim=3)
+   if (size(raw,3)==2) raw(:,:,2)=parts%first(:,:,7)+parts%fm(:,:,1)+parts%fm(:,:,2)
+   parts%first(:,:,:3)=state%h
+   parts%first(:,:,4)=parts%d4
+   parts%first(:,:,5)=0.0_wp
+   parts%first(:,:,6:7)=parts%fp
+   raw(:,:,1)=raw(:,:,1)+sum(parts%first,dim=3)
+   if (size(raw,3)==2) then
+      parts%first(:,:,1)=raw(:,:,2)
+      raw(:,:,2)=raw(:,:,1)-parts%first(:,:,1)
+      raw(:,:,1)=raw(:,:,1)+parts%first(:,:,1)
+   end if
+end subroutine
+
+!> Evaluate all 14 terms in Eh without materializing the 16-slot diagnostic tensor.
+subroutine evaluate_parts(env,state,p,m,e,parts,profile)
+   type(TEnvironment), intent(inout) :: env
+   type(fixed_geometry), intent(in) :: state
+   real(wp), intent(in) :: p(:,:),m(:,:)
+   real(wp), intent(out) :: e(14)
+   type(fixed_parts), intent(out) :: parts
+   type(profile_context), optional, target, intent(inout) :: profile
    type(profile_scope) :: scope
-   real(wp), allocatable :: qs(:),qa(:),pot(:),first(:,:,:),fp(:,:,:),fm(:,:,:)
+   real(wp), allocatable :: qs(:),qa(:),pot(:)
    integer :: i,j,n,a,c
    logical :: failed
    if (.not.allocated(state%z)) then
@@ -152,17 +230,14 @@ subroutine evaluate_fixed(env,state,p,m,e,f,profile)
    end if
    associate(b=>state%b,s=>state%ints%s)
       call profile_start(profile,scope,'fixed.electrostatics')
-      call electrostatic_terms(env,state%z,state%xyz,state%scale,b,state%ints,p,m,e(:7),first,qs,qa)
+      call electrostatic_terms(env,state%z,state%xyz,state%scale,b,state%ints,p,m,e(:7),parts%first,qs,qa)
       call profile_stop(scope)
       call env%check(failed)
       if (failed) return
       n=b%nao
-      allocate(f(n,n,16),pot(b%nat))
-      f(:,:,:7)=first
-      deallocate(first)
-      f(:,:,8:10)=state%h
+      allocate(parts%d4(n,n),pot(b%nat))
       do i=8,10
-         e(i)=sum(p*f(:,:,i))
+         e(i)=sum(p*state%h(:,:,i-7))
       end do
       call profile_start(profile,scope,'fixed.revd4')
       call dispersion_terms(state%z,state%xyz,qa,e(11:12),pot)
@@ -171,17 +246,16 @@ subroutine evaluate_fixed(env,state,p,m,e,f,profile)
          a=b%shell_atom(b%ao_shell(i))
          do j=1,n
             c=b%shell_atom(b%ao_shell(j))
-            f(i,j,11)=-0.5_wp*(pot(a)+pot(c))*s(i,j)
+            parts%d4(i,j)=-0.5_wp*(pot(a)+pot(c))*s(i,j)
          end do
       end do
-      f(:,:,12)=0.0_wp
       call profile_start(profile,scope,'fixed.exchange')
-      call exchange_terms(state%z,state%xyz,b,s,qs,p,m,e(13:14),fp,fm)
+      call exchange_terms(state%z,state%xyz,b,s,qs,p,m,e(13:14),parts%fp,parts%fm)
       call profile_stop(scope)
-      f(:,:,13:14)=fp
-      f(:,:,15:16)=fm
    end associate
-   if (.not.all(ieee_is_finite(e)).or..not.all(ieee_is_finite(f))) &
+   if (.not.all(ieee_is_finite(e)).or..not.all(ieee_is_finite(parts%first)).or. &
+      & .not.all(ieee_is_finite(state%h)).or..not.all(ieee_is_finite(parts%d4)).or. &
+      & .not.all(ieee_is_finite(parts%fp)).or..not.all(ieee_is_finite(parts%fm))) &
       & call env%error('Nonfinite fixed-density result','evaluate_fixed')
 end subroutine
 

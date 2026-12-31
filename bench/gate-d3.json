@@ -1,0 +1,9 @@
+{
+  "objective": "D3: reuse geometry, basis and moments from the same SCF in the full native g-xTB gradient",
+  "targets": ["water-12-gxtb-grad", "water-24-gxtb-grad"],
+  "risk": "low",
+  "minimum_pct": 5,
+  "memory_limit_pct": 3,
+  "runs": 11,
+  "warmup": 1
+}
