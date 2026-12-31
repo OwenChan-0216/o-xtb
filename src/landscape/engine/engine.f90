@@ -193,6 +193,8 @@ module xtb_landscape_engine
       type(scc_results) :: cache_results
       !> Number of energy/gradient evaluations (cache misses)
       integer :: n_eval = 0
+      !> Only the vibration driver may request an immutable g-xTB FD center.
+      logical :: gx_pin_fd = .false.
       !> Number of cache hits
       integer :: n_cache_hit = 0
       !> Number of Hessian evaluations
@@ -517,7 +519,8 @@ subroutine engine_energy_gradient(self, env, mol, chk, energy, gradient, fail)
    fail = .false.
 
    if (allocated(self%calc)) then
-      if (.not.accepts_host_restart(self%calc).and.self%ctrl%restart_mode/=p_landscape_restart_off) then
+      if (.not.accepts_host_restart(self%calc).and.self%ctrl%restart_mode/=p_landscape_restart_off &
+         & .and..not.(self%gx_pin_fd.and.self%ctrl%restart_mode==p_landscape_restart_pin)) then
          call env%error('g-xTB supports only cold SCF (restart off)',source)
          fail=.true.
          return
@@ -702,7 +705,8 @@ subroutine engine_hessian(self, env, mol, chk, hess, fail, step, final_err, proj
          return
       end if
    else if (allocated(self%calc)) then
-      if (.not.accepts_host_restart(self%calc).and.self%ctrl%restart_mode/=p_landscape_restart_off) then
+      if (.not.accepts_host_restart(self%calc).and.self%ctrl%restart_mode/=p_landscape_restart_off &
+         & .and..not.(self%gx_pin_fd.and.self%ctrl%restart_mode==p_landscape_restart_pin)) then
          call env%error('g-xTB supports only cold SCF (restart off)',source)
          fail=.true.
          return
@@ -761,8 +765,33 @@ subroutine engine_hessian(self, env, mol, chk, hess, fail, step, final_err, proj
       ! refuses (unknown source, unsupported approximation) must not be
       ! mistaken for a successful call.
       nlog = env%nLog
+      if (self%gx_pin_fd) then
+         select type (gx => self%calc)
+         type is (TGxTBCalculator)
+            if (self%last_hessian%source_id/=hess_numerical.or.self%ctrl%hess_jobs/=1.or. &
+               & self%ctrl%restart_mode/=p_landscape_restart_pin.or.self%ctrl%hess_acc>1.e-7_wp) then
+               call env%error('g-xTB pin needs serial numerical FD with SCC accuracy <= 1e-7',source)
+               fail=.true.
+               return
+            end if
+            call gx%pin_center(env,mol,self%last_hessian%scf_accuracy)
+            self%n_eval=self%n_eval+1
+            if (landscape_log_failed(env,nlog)) then
+               fail=.true.
+               if (allocated(gx%seed)) deallocate(gx%seed)
+               return
+            end if
+            write(env%unit,'(1x,a)') 'g-xTB: pinned central SCF; projecting each displacement independently'
+         end select
+      end if
       call self%hp%compute(env, mol, chk, self%calc, hess, self%last_hessian%step, &
          & self%ctrl%odlr, err)
+      if (self%gx_pin_fd) then
+         select type (gx => self%calc)
+         type is (TGxTBCalculator)
+            if (allocated(gx%seed)) deallocate(gx%seed)
+         end select
+      end if
       if (landscape_log_failed(env, nlog)) then
          fail = .true.
          return

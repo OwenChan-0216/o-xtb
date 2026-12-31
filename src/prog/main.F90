@@ -352,8 +352,17 @@ contains
          if (gx%invalid) call env%error('Invalid or repeated option for --gxtb', source)
          if (landscape_native_engine/=0) call env%error(gx_native_error,source)
          if (any([lset%engine%restart_mode,lsset%engine%restart_mode,ltset%engine%restart_mode, &
-            & lircset%engine%restart_mode,lvset%engine%restart_mode]/=p_landscape_restart_off)) &
-            & call env%error(gx_restart_error,source)
+            & lircset%engine%restart_mode]/=p_landscape_restart_off)) call env%error(gx_restart_error,source)
+         if (lvset%engine%restart_mode==p_landscape_restart_pin) then
+            if (.not.ieee_is_finite(lvset%engine%hess_acc)) then
+               call env%error('--lvib-restart pin requires a finite --lvib-sccacc',source)
+            else if (landscape_lowercase(lvset%hessian_source)/='numerical'.or.lvset%engine%hess_jobs/=1.or. &
+               & lvset%engine%hess_acc>1.e-7_wp.or.lvset%engine%hess_acc<=0._wp.or.lvset%engine%odlr) then
+               call env%error('--gxtb --lvib-restart pin requires serial numerical FD and 0 < --lvib-sccacc <= 1e-7',source)
+            end if
+         else if (lvset%engine%restart_mode/=p_landscape_restart_off) then
+            call env%error(gx_restart_error,source)
+         end if
          set%gxtb=.true.
          call env%checkpoint('Invalid --gxtb command line')
       end if

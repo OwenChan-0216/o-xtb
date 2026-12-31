@@ -56,6 +56,9 @@ def job(root, name, xyz, args, task, failure=None, control=None):
     require(doc['provenance']['method']=='g-xTB 2.0.1', (name,doc['provenance']))
     total = next(line for line in r.stdout.splitlines() if 'TOTAL ENERGY' in line)
     require(abs(float(total.split('TOTAL ENERGY')[1].split()[0])-doc['energy'])<1e-9, (name,total,doc['energy']))
+    if '--lvib-restart pin' in args:
+        require(r.stdout.count('g-xTB: pinned central SCF') == 1, (name, r.stdout[-1200:]))
+        require(doc['counters']['n_eval'] == 6*doc['n_atoms']+2, doc)
     print(name,doc['energy'])
     return work,doc
 
@@ -177,6 +180,12 @@ def guards(root):
                                 OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1'))
         doc = json.loads((work/'landscape_sp.json').read_text())
         require(doc['provenance']['method']==name, doc['provenance'])
+    cold, _ = job(root,'fd_cold',WATER,'--lvib --lvib-sccacc 1e-7','vib')
+    pin, _ = job(root,'fd_pin',WATER,'--lvib --lvib-sccacc 1e-7 --lvib-restart pin','vib')
+    require(max(abs(x-y) for x,y in zip(matrix(cold,9), matrix(pin,9))) <= 1e-8, 'pin Hessian')
+    require(spectrum(cold,3) == spectrum(pin,3), 'pin frequencies')
+    for i,extra in enumerate(['', '--lvib-sccacc 1e-7 --lvib-hess-jobs 2', '--lvib-hessian file']):
+        job(root,'reject_pin'+str(i),WATER,'--lvib --lvib-restart pin '+extra,'vib','requires serial numerical FD')
     job(root,'high',FRH,'--lvib','vib')
     job(root,'high_model',FRH,'--lvib --lvib-hessian model','vib','D2 model Hessian')
     for task,flag in [('opt','lopt'),('scan','lscan'),('ts','lts'),('irc','lirc'),('vib','lvib')]:

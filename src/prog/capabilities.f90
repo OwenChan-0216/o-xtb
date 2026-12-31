@@ -7,7 +7,7 @@ module xtb_prog_capabilities
    integer, parameter, public :: cap_gxtb=1, cap_gfn0=2, cap_gfn1=3, cap_gfn2=4, cap_gfnff=5, cap_other=6
    character(*), parameter, public :: gx_native_error = '--gxtb requires a landscape optimizer'
    character(*), parameter, public :: gx_restart_error = &
-      '--gxtb supports only cold SCF; select restart off, not pin or warm'
+      '--gxtb supports only cold SCF here; pin is limited to serial numerical --lvib with --lvib-sccacc <= 1e-7'
    character(*), parameter :: native_pbc_error = &
       'Native periodic GFN1-xTB and GFN2-xTB calculations are deprecated and unsupported.'
    character(*), parameter :: band_error = &

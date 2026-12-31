@@ -7,8 +7,9 @@ Both tasks evaluate the Cartesian derivative; only `--grad` writes the
 Turbomole and ORCA files. `$fix` projects the reported gradient before
 its norm is computed. No orbital gap, strain or restart data are exposed.
 The same calculator supplies `--opt`, `--ohess`, `--lopt`, `--lscan`,
-`--lts`, `--lirc`, `--lvib` and native `--hess`. Electronic restarts other
-than `off`, native optimization engines, periodic systems, solvation and
+`--lts`, `--lirc`, `--lvib` and native `--hess`. Except for the explicit
+[serial FD seed](../../bench/d4-restart.md), electronic restarts are off.
+Native optimization engines, periodic systems, solvation and
 generic property requests are rejected. Reusing a geometry or band is not
 an electronic restart.
 
@@ -43,7 +44,7 @@ Numerical Hessians remain the default.
 
 ## PES validation and limits
 
-Numerical Hessian routes use central differences of cold analytic gradients.
+Numerical Hessian routes use central differences of analytic gradients (cold by default).
 Native `--hess` supports `--hess-source numerical|analytic|response`; its
 analytic and response g-xTB routes include dipole IR intensities. Suite
 `--lvib --lvib-hessian analytic|response` can use the same g-xTB derivatives,
@@ -98,7 +99,7 @@ of one successful `evaluate_parts` call with the same state; use
 `evaluate_fixed` to retain the full decomposition instead.
 
 `xtb_gxtb_gradient::run_gxtb_gradient(env,z,xyz,charge,opts,res,grad)` runs
-one cold SCF using the inputs described below. On success `grad(3,n)` is
+one SCF using the inputs described below (cold unless `seed=` is supplied). On success `grad(3,n)` is
 the Cartesian energy derivative in Eh/bohr, **not** the force. Check `env`
 first: a failed calculation leaves the allocatable output unallocated.
 
@@ -122,10 +123,13 @@ accuracy 1e-5 and displacements of 0.002 and 0.001 bohr.
 isolated molecule. `xyz(3,n)` is in bohr and charge in e. `scf_options()`
 uses 0 K, accuracy 1, a limit of 250 iterations, damping 0.2, seven DIIS
 vectors and `uhf=-1` (infer from parity). A nonnegative `uhf` specifies the
-number of unpaired electrons. It is not a multiplicity. No wavefunction
-restart, automatic temperature change or alternate method is used.
+number of unpaired electrons. It is not a multiplicity. No automatic temperature
+change or alternate method is used. An optional `seed=` on SCF and gradient
+calls takes an immutable `gxtb_snapshot`. The caller commits a successful
+accepted result explicitly. Use a separate snapshot per trajectory, image or
+IRC direction. Trial calls never replace the seed; no DIIS history is copied.
 
-The first Fock uses zero density and moments with EEQ-BC charges distributed
+The cold first Fock uses zero density and moments with EEQ-BC charges distributed
 in proportion to the shell reference populations. Subsequent steps use
 Mulliken charges. Iteration 1 uses the raw Fock, iterations 2 and 3 normally
 use damping. Starting with iteration 3, store the entire unmixed Fock and

@@ -233,7 +233,9 @@ differences remain the default. The optional `analytic` and `response` sources
 use one stationary SCF reference per Hessian. `analytic` retains local
 difference stencils. Only native `--hess` with these sources computes IR
 intensities; Suite intensities and Raman remain unavailable. No
-solvation, periodic systems or electronic restarts. Use `--ljson`, not `--json`.
+solvation, periodic systems or restart files. The only opt-in electronic seed
+is `--lvib --lvib-restart pin --lvib-sccacc 1e-7` (serial numerical Hessian).
+Use `--ljson`, not `--json`.
 Check that nearby geometries follow the same electronic state before interpreting
 frequencies or paths. See `oxtb --help --gxtb`.
 

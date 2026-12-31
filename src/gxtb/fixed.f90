@@ -126,7 +126,8 @@ end function
 subroutine initial_fock(env,state,s,neutral,fock,profile)
    type(TEnvironment), intent(inout) :: env
    type(fixed_geometry), intent(in) :: state
-   real(wp), allocatable, intent(out) :: s(:,:),fock(:,:)
+   real(wp), allocatable, intent(out) :: s(:,:)
+   real(wp), allocatable, optional, intent(out) :: fock(:,:)
    real(wp), intent(out) :: neutral
    type(profile_context), optional, target, intent(inout) :: profile
    type(profile_scope) :: scope
@@ -140,10 +141,12 @@ subroutine initial_fock(env,state,s,neutral,fock,profile)
    end if
    associate(b=>state%b)
       n=b%nao
-      allocate(zero(n,n),pot(b%nat))
-      zero=0.0_wp
       s=state%ints%s
       neutral=neutral_electrons(state)
+      ! A projected seed needs the metric, not the cold EEQ Fock guess.
+      if (.not.present(fock)) return
+      allocate(zero(n,n),pot(b%nat))
+      zero=0.0_wp
       call profile_start(profile,scope,'fixed.initial_electrostatics')
       call electrostatic_terms(env,state%z,state%xyz,state%scale,b,state%ints,zero,zero,e,f,guess=state%eeq)
       call profile_stop(scope)

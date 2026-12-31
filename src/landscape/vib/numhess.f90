@@ -134,6 +134,14 @@ subroutine landscape_vib_hessian(env, mol, chk, calc, settings, hess, energy, &
    end if
    call engine%set_hessian_provider(hp)
    call engine%set_calculator(calc)
+   block
+      use xtb_gxtb_calculator, only : TGxTBCalculator
+      use xtb_landscape_settings, only : p_landscape_restart_pin
+      select type (calc)
+      type is (TGxTBCalculator)
+         engine%gx_pin_fd=settings%engine%restart_mode==p_landscape_restart_pin
+      end select
+   end block
 
    call engine%energy_gradient(env, mol, chk, energy, gradient, fail)
    if (fail) then
@@ -170,7 +178,7 @@ subroutine landscape_vib_hessian(env, mol, chk, calc, settings, hess, energy, &
    end if
 
    ! The engine adds the displaced points of the provider to its own counter,
-   ! so the reported cost is the true 6N+1 of the numerical Hessian.
+   ! so FD costs 6N+1 evaluations (+1 cold center SCF for g-xTB pin).
    if (present(n_eval)) n_eval = engine%n_eval
    ! The effective electronic temperature is read back from the calculator
    ! (M4 hard constraint 1); the frequency task stores it in its result so it

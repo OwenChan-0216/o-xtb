@@ -86,8 +86,8 @@ OPTIONS
     Supports *--sp* (default), *--grad* with analytic Cartesian derivatives,
     *--hess* and the landscape tasks *--opt*, *--ohess*, *--lopt*, *--lscan*,
     *--lts*, *--lirc* and *--lvib*. Use a landscape optimizer, not ANCopt.
-    Each evaluation starts cold, ignoring `xtbrestart` and `.xtbrc`; no restart
-    is written. The only electronic restart policy is `off`. Defaults for
+    Evaluations start cold by default, ignoring `xtbrestart` and `.xtbrc`; no
+    restart is written. Only *--lvib-restart* accepts `pin` (see below). Defaults for
     single points: *--acc* 1, *--etemp* 0 K and spin from electron parity.
     Use *--chrg* for charge and *--uhf* for unpaired electrons. The separate
     *--input* file supports `$fix` with `atoms:` and `$scc` with `maxiterations=`.
@@ -1106,7 +1106,11 @@ FREQUENCY AND THERMOCHEMISTRY OPTIONS (--lvib)
 
 *--lvib-restart* 'MODE'::
     wavefunction restart policy of the engine, `off` (default), `pin` or `warm`.
-    The finite difference sequence resets the wavefunction to the state it
+    With *--gxtb*, `pin` requires serial numerical differences and a positive
+    *--lvib-sccacc* at most 1e-7. Each displacement projects the same central
+    SCF orbitals into its own basis without inheriting mixing history. This
+    costs an additional center SCF and may be slower. `warm` is rejected.
+    For GFN, the finite difference sequence resets the wavefunction to the state it
     entered the Hessian with before every displacement, so `warm` and `pin` hand
     the provider the same start and produce a byte identical `hessian` file;
     only `off` is distinguishable.

@@ -23,7 +23,9 @@ contains
 
 !> One cold SCF at xyz (bohr), followed by dE/dxyz (Eh/bohr).
 !> No gradient is allocated on failure. Charge in e, temperature in K.
-subroutine run_gxtb_gradient(env,z,xyz,charge,opts,res,grad,profile)
+subroutine run_gxtb_gradient(env,z,xyz,charge,opts,res,grad,profile,seed)
+   use xtb_gxtb_restart, only : gxtb_snapshot
+   type(gxtb_snapshot), optional, intent(in) :: seed
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
    real(wp), intent(in) :: xyz(:,:),charge
@@ -35,7 +37,7 @@ subroutine run_gxtb_gradient(env,z,xyz,charge,opts,res,grad,profile)
    type(profile_scope) :: scope
    logical :: failed
    call profile_start(profile,scope,'gradient.scf')
-   call run_gxtb_scf(env,z,xyz,charge,opts,res,profile,workspace)
+   call run_gxtb_scf(env,z,xyz,charge,opts,res,profile,workspace,seed)
    call profile_stop(scope)
    call env%check(failed)
    if (failed) return

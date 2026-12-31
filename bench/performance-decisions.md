@@ -21,8 +21,9 @@ controls even if they are not performance targets.
 | 4 · D2 | [GFN-FF](gfn-profile.md) topology and neighbor generation was 57.9% on cold Taxol. Measure repeated evaluations separately. | Complex: 10% / 5%. Taxol and 192/648-atom water grids. | Changed neighbor membership, topology, periodic interactions or stale lists. |
 | 5 · D3 | [Workspace study](d3-workspace.md): two trials passed for both sizes. [Water series](resource-study.md) alone did not establish an allocation bottleneck. | Low risk only for a lifetime-only change: 5% / 3%. 12- and 24-atom g-xTB gradients; additionally require 10% for combined reuse. | Aliased buffers, changed decomposition or an energy-only shortcut dropping gradients. |
 
-Defer D4 cross-geometry restart until electronic state lifecycle and A→B→A,
-reverse-image and reverse-displacement isolation are validated. Defer D5 solver
+[D4 projected seeds](d4-restart.md) passed snapshot, A→B→A and reverse-order
+checks. Retain cold SCF by default: serial numerical vibration `pin` is an
+explicit experiment, not a demonstrated speedup. Defer D5 solver
 changes until stable-root profiles justify them. D6 shared kernels need two
 backends with demonstrably identical contracts. Do not combine parent and child
 inclusive phase percentages. The [worker study](resource-study.md) concerns

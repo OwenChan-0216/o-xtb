@@ -24,7 +24,7 @@ prints the grouped index. Do not infer support from spelling or category alone.
 | GFN0-xTB | **Verified** for molecular calculations; its parameter set is compiled in. | `xtb/landscape-gfn0-compiled-in`, `xtb/GFN0-xTB`. |
 | GFN1-xTB, GFN2-xTB | **Verified** for molecular single points and supported molecular tasks. | `xtb/GFN1-xTB`, `xtb/GFN2-xTB/GBSA`, and the landscape task tests below. Native periodic GFN1/GFN2 are **rejected** (see PBC). |
 | GFN-FF (`--gfn ff`) | **Verified** for molecular runs; **verified limited** periodic optimization with native `pbc_lbfgs`. | `xtb/GFN2-FF`, `xtb/GFN2-FF/xcontrol`; quartz PBC example below. |
-| g-xTB (`--gxtb`) | **Limited** to isolated molecules (H–Lr), cold SCF, analytic gradients, numerical Hessians and Landscape tasks. Native optimizers, electronic restarts, solvation and periodic systems are **rejected**. | `o-xtb/gxtb-cli`, `o-xtb/gxtb-pes-opt`, `o-xtb/gxtb-pes-reaction`, `o-xtb/gxtb-pes-guards`. |
+| g-xTB (`--gxtb`) | **Limited** to isolated molecules (H–Lr), cold SCF, analytic gradients, numerical Hessians and Landscape tasks. Serial numerical `--lvib` also supports `--lvib-restart pin --lvib-sccacc 1e-7`. Native optimizers, warm starts, restart files, solvation and periodic systems are **rejected**. | `o-xtb/gxtb-cli`, `o-xtb/gxtb-pes-opt`, `o-xtb/gxtb-pes-reaction`, `o-xtb/gxtb-pes-guards`. |
 | tblite | **Optional build backend**. Periodic GFN1/GFN2 calculator requests require `--tblite`; this is not evidence that tblite is enabled in a particular binary. | Check the build configuration and test the actual input. Without the optional backend, the request cannot run. |
 
 The ordinary method selector is `--gfn 0`, `--gfn 1`, `--gfn 2`, or `--gfn ff`;

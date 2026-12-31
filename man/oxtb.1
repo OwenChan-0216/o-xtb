@@ -96,8 +96,8 @@ Select native g\-xTB 2.0.1 instead of GFN for an isolated molecule (H through Lr
 Supports \fB\-\-sp\fP (default), \fB\-\-grad\fP with analytic Cartesian derivatives,
 \fB\-\-hess\fP and the landscape tasks \fB\-\-opt\fP, \fB\-\-ohess\fP, \fB\-\-lopt\fP, \fB\-\-lscan\fP,
 \fB\-\-lts\fP, \fB\-\-lirc\fP and \fB\-\-lvib\fP. Use a landscape optimizer, not ANCopt.
-Each evaluation starts cold, ignoring \f(CRxtbrestart\fP and \f(CR.xtbrc\fP; no restart
-is written. The only electronic restart policy is \f(CRoff\fP. Defaults for
+Evaluations start cold by default, ignoring \f(CRxtbrestart\fP and \f(CR.xtbrc\fP; no
+restart is written. Only \fB\-\-lvib\-restart\fP accepts \f(CRpin\fP (see below). Defaults for
 single points: \fB\-\-acc\fP 1, \fB\-\-etemp\fP 0 K and spin from electron parity.
 Use \fB\-\-chrg\fP for charge and \fB\-\-uhf\fP for unpaired electrons. The separate
 \fB\-\-input\fP file supports \f(CR$fix\fP with \f(CRatoms:\fP and \f(CR$scc\fP with \f(CRmaxiterations=\fP.
@@ -1503,7 +1503,11 @@ serially with a warning. Ignored by the \f(CRmodel\fP and
 \fB\-\-lvib\-restart\fP \fIMODE\fP
 .RS 4
 wavefunction restart policy of the engine, \f(CRoff\fP (default), \f(CRpin\fP or \f(CRwarm\fP.
-The finite difference sequence resets the wavefunction to the state it
+With \fB\-\-gxtb\fP, \f(CRpin\fP requires serial numerical differences and a positive
+\fB\-\-lvib\-sccacc\fP at most 1e\-7. Each displacement projects the same central
+SCF orbitals into its own basis without inheriting mixing history. This
+costs an additional center SCF and may be slower. \f(CRwarm\fP is rejected.
+For GFN, the finite difference sequence resets the wavefunction to the state it
 entered the Hessian with before every displacement, so \f(CRwarm\fP and \f(CRpin\fP hand
 the provider the same start and produce a byte identical \f(CRhessian\fP file;
 only \f(CRoff\fP is distinguishable.

@@ -3,6 +3,9 @@
 !> Program conventions adapted from axtb 296b286 scf.rs, strategy.rs,
 !> occupations.rs and base/src/occupations.rs. All energies in hartree.
 module xtb_gxtb_scf
+   use xtb_gxtb_scf_types, only : scf_options,scf_result
+   use xtb_gxtb_restart, only : gxtb_snapshot
+   use xtb_gxtb_projection, only : project_gxtb_density
    use ieee_arithmetic, only : ieee_is_finite
    use xtb_mctc_accuracy, only : wp
    use xtb_mctc_blas, only : mctc_gemm
@@ -17,33 +20,6 @@ module xtb_gxtb_scf
    private
    public :: scf_options,scf_result,run_gxtb_scf,diis_weights,validate_response_reference
    real(wp), parameter :: kb=3.166808578545117e-6_wp ! program Eh/K
-
-   !> Molecular SCF parameters. Negative one selects parity for the spin.
-   type :: scf_options
-      integer :: uhf=-1, max_iter=250, history=7
-      real(wp) :: accuracy=1.0_wp, temperature=0.0_wp, damping=0.2_wp
-      !> Maximum Fermi number error before spin scaling (electrons).
-      !> Allow a tighter oracle without changing the program default.
-      real(wp) :: occupation_tol=sqrt(epsilon(1.0_wp))
-   end type
-
-   !> Trace valid through iterations. Occupations include both spins for
-   !> restricted jobs. Density, orbitals and mixed Fock are from the same
-   !> diagonalization. entropy_term is -T*S (Eh), already included in energy.
-   type :: scf_result
-      !> Identity of the converged reference only (bohr, e, K).
-      integer :: resolved_uhf=-1
-      integer, allocatable :: atoms(:)
-      real(wp), allocatable :: coordinates(:,:)
-      real(wp) :: charge=0.0_wp,temperature=0.0_wp,occupation_tol=sqrt(epsilon(1.0_wp))
-      logical :: converged=.false.
-      integer :: iterations=0, fallbacks=0
-      real(wp) :: energy=0.0_wp, core=0.0_wp, terms(14)=0.0_wp, entropy_term=0.0_wp
-      real(wp), allocatable :: energies(:),residual(:),electrons(:,:),occupations(:,:,:)
-      !> Input density of the last raw Fock build (for program-mode gradients).
-      real(wp), allocatable :: input_density(:,:,:)
-      real(wp), allocatable :: density(:,:,:),coeff(:,:,:),eps(:,:),mixed(:,:,:),overlap(:,:)
-   end type
 
    !> Full (both triangles, all spin channels together) Fock DIIS history.
    type :: mixer
@@ -223,9 +199,9 @@ subroutine diagonalize(env,s,f,nel,kt,factor,eps,c,occ,density,ts,occupation_tol
    call profile_stop(scope)
 end subroutine
 
-!> Cold-start g-xTB 2.0.1 SCF. xyz is in bohr, charge in e and temperature
+!> Cold by default; an explicit seed supplies only the first density, never DIIS. xyz is in bohr, charge in e and temperature
 !> in K. Nonconvergence sets env error and retains the diagnostic trace.
-subroutine run_gxtb_scf(env,z,xyz,charge,opts,res,profile,workspace)
+subroutine run_gxtb_scf(env,z,xyz,charge,opts,res,profile,workspace,seed)
    use xtb_gxtb_fixed, only : fixed_parts,evaluate_parts,assemble_parts
    type(TEnvironment), intent(inout) :: env
    integer, intent(in) :: z(:)
@@ -234,6 +210,7 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res,profile,workspace)
    type(scf_result), intent(out) :: res
    type(profile_context), optional, target, intent(inout) :: profile
    type(gradient_workspace), optional, target, intent(out) :: workspace
+   type(gxtb_snapshot), optional, intent(in) :: seed
    type(profile_scope) :: scope,part
    type(fixed_geometry) :: state
    type(mixer) :: hist
@@ -253,6 +230,12 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res,profile,workspace)
       call env%error('Invalid g-xTB SCF options','run_gxtb_scf')
       return
    end if
+   if (present(seed)) then
+      if (.not.seed%compatible(z,charge,opts)) then
+         call env%error('Incompatible g-xTB electronic seed','run_gxtb_scf')
+         return
+      end if
+   end if
    call profile_start(profile,scope,'scf.initialization')
    if (present(workspace)) then
       call prepare_fixed(env,z,xyz,charge,state,n,res%core,profile,workspace%g)
@@ -262,7 +245,11 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res,profile,workspace)
    call env%check(failed)
    if (failed) return
    call profile_start(profile,part,'scf.initial_fock')
-   call initial_fock(env,state,res%overlap,neutral,f0,profile)
+   if (present(seed)) then
+      call initial_fock(env,state,res%overlap,neutral,profile=profile)
+   else
+      call initial_fock(env,state,res%overlap,neutral,f0,profile)
+   end if
    call profile_stop(part)
    call profile_stop(scope)
    call env%check(failed)
@@ -291,7 +278,37 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res,profile,workspace)
       call profile_bytes(profile,'coeff_bytes',size(res%coeff,kind=int64))
       call profile_bytes(profile,'fock_bytes',size(raw,kind=int64))
    end if
-   raw=spread(f0,3,ns)
+   if (present(seed)) then
+      block
+         type(scf_result) :: ref
+         real(wp), allocatable :: guess(:,:,:)
+         real(wp) :: terms(14)
+         call seed%read(env,ref)
+         if (ref%resolved_uhf/=uhf) then
+            call env%error('Incompatible g-xTB seed spin','run_gxtb_scf')
+            return
+         end if
+         call env%check(failed)
+         if (failed) return
+         if (seed%matches(z,xyz,charge,opts)) then
+            guess=ref%density
+         else
+            call project_gxtb_density(env,z,xyz,charge,ref,res%overlap,guess)
+            call env%check(failed)
+            if (failed) return
+         end if
+         p=sum(guess,dim=3)
+         m=0.0_wp
+         if (ns==2) m=guess(:,:,1)-guess(:,:,2)
+         call evaluate_parts(env,state,p,m,terms,parts,profile)
+         call env%check(failed)
+         if (failed) return
+         call assemble_parts(state,parts,raw)
+         call profile_count(profile,'scf.seeded',1)
+      end block
+   else
+      raw=spread(f0,3,ns)
+   end if
    prev=0.0_wp
    kt=opts%temperature*kb
    emet=.false.
@@ -338,6 +355,7 @@ subroutine run_gxtb_scf(env,z,xyz,charge,opts,res,profile,workspace)
       call profile_metric(profile,'scf.iteration_count',real(it,wp))
       call profile_metric(profile,'scf.converged',real(merge(1,0,res%converged),wp))
       if (res%converged) then
+         res%settings=opts
          res%atoms=z; res%coordinates=xyz; res%resolved_uhf=uhf
          res%charge=charge; res%temperature=opts%temperature
          res%occupation_tol=opts%occupation_tol

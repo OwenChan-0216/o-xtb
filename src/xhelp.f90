@@ -1071,7 +1071,9 @@ subroutine help(iunit, topic, status, values_only, detail_topic)
       "wavefunction restart policy: off, pin or warm", &
       [character(len=160) :: &
       "    wavefunction restart policy of the engine, off (default), pin or warm.", &
-      "    The finite difference sequence resets the wavefunction to the state it", &
+      "    For g-xTB, pin projects an immutable central SCF to each displacement.", &
+      "    Requires serial numerical FD and 0 < --lvib-sccacc <= 1e-7. No warm.", &
+      "    For GFN, the finite difference sequence resets the state to the one it", &
       "    entered the Hessian with before every displacement, so warm and pin", &
       "    hand the provider the same start and produce a byte identical", &
       "    `hessian` file; only off is distinguishable (it records the cold start", &
@@ -1109,7 +1111,8 @@ subroutine help(iunit, topic, status, values_only, detail_topic)
       "    --lopt, --lscan, --lts, --lirc or --lvib. Use landscape optimizers only.", &
       "    Isolated molecules (H through Lr); default --etemp 0 K and automatic", &
       "    spin parity. Select this instead of --gfn. Use --ljson, not --json.", &
-      "    Use --uhf for unpaired electrons. Each SCF starts cold (restart off).", &
+      "    Use --uhf for unpaired electrons. Cold by default; only numerical", &
+      "    --lvib supports pin (see --help --lvib-restart). No warm restart.", &
       "    Numerical Hessians by default; see --hess-source for analytic and response.", &
       "    Only native --hess with those two sources supplies IR. No Raman.", &
       "    No xtbrestart, solvation, other Hamiltonians or property requests.", &

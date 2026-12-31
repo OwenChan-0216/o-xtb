@@ -179,10 +179,12 @@ The second command optimizes the structure and then computes frequencies.
 Check `provenance.method` in both `landscape_opt.json` and `landscape_vib.json`:
 it should read `g-xTB 2.0.1`. Use `--ljson`, not `--json`.
 
-The default electronic temperature is 0 K. Each SCF starts cold; check for
+The default electronic temperature is 0 K. SCF starts cold by default; check for
 changes of electronic state along scans, paths and Hessian displacements.
 Hessians use differences of analytic gradients. Zero IR and Raman intensities
-are placeholders. Periodic systems, solvation, electronic restarts and native
+are placeholders. Serial numerical `--lvib` can project the same central state
+into each displaced basis with `--lvib-restart pin --lvib-sccacc 1e-7`.
+Periodic systems, solvation, restart files, warm starts and native
 optimizers such as ANCopt are unsupported. See `oxtb --help --gxtb`.
 
 ### GFN methods

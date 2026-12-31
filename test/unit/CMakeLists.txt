@@ -3895,7 +3895,7 @@ add_test(NAME "o-xtb/gxtb-hessian-sources" COMMAND "${Python3_EXECUTABLE}"
 set_tests_properties("o-xtb/gxtb-hessian-sources" PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=1;OPENBLAS_NUM_THREADS=1")
 add_test(NAME "o-xtb/gxtb-cli" COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/gxtb_cli_check.py" "$<TARGET_FILE:${XTB_EXE_NAME}>")
-foreach(probe IN ITEMS kernel response tangent response_hessian explicit analytic_hessian)
+foreach(probe IN ITEMS kernel response tangent response_hessian explicit analytic_hessian restart)
   add_executable(gxtb-${probe}-probe gxtb_${probe}_probe.f90)
   target_link_libraries(gxtb-${probe}-probe PRIVATE "lib-${PROJECT_NAME}-static")
   add_test(NAME "${PROJECT_NAME}/gxtb-${probe}" COMMAND gxtb-${probe}-probe)

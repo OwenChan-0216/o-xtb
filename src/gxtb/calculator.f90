@@ -13,14 +13,16 @@ module xtb_gxtb_calculator
    use xtb_gxtb_analytic_hessian, only : analytic_hessian_result,run_gxtb_analytic_hessian
    use xtb_gxtb_response_hessian, only : response_hessian_result,run_gxtb_response_hessian
    use xtb_gxtb_gradient, only : run_gxtb_gradient
+   use xtb_gxtb_restart, only : gxtb_snapshot
    use xtb_gxtb_profile, only : profile_context,profile_scope,profile_start,profile_stop,profile_count
    implicit none
    private
    public :: TGxTBCalculator,newGxTBCalculator, accepts_host_restart,gxtb_curvature
 
-   !> Cold-only calculator. No wavefunction or geometry cache across calls.
+   !> Cold unless a task explicitly supplies a read-only electronic seed.
    type, extends(TCalculator) :: TGxTBCalculator
       type(scf_options) :: options
+      type(gxtb_snapshot), allocatable :: seed
       !> Borrowed by the serial benchmark only. The caller owns its lifetime.
       type(profile_context), pointer :: profile => null()
       integer :: iterations=0, spin=0
@@ -29,6 +31,7 @@ module xtb_gxtb_calculator
       real(wp) :: reference_accuracy=1.e-7_wp
    contains
       procedure :: singlepoint
+      procedure :: pin_center
       procedure :: hessian => cold_hessian
       procedure :: writeInfo
    end type
@@ -57,6 +60,26 @@ subroutine writeInfo(self,unit,mol)
    write(unit,'(a)') '   g-xTB 2.0.1 (native Fortran, cold SCF)'
    write(unit,'(a,g0,a,g0,a,i0)') '   accuracy: ',self%accuracy,'  electronic temperature (K): ', &
       & self%options%temperature,'  maximum iterations: ',self%options%max_iter
+end subroutine
+
+!> Pin a converged central SCF at the displacement accuracy (dimensionless).
+!! The host restart is never used. Only call on a task-local calculator.
+subroutine pin_center(self,env,mol,accuracy)
+   class(TGxTBCalculator), intent(inout) :: self
+   type(TEnvironment), intent(inout) :: env
+   type(TMolecule), intent(in) :: mol
+   real(wp), intent(in) :: accuracy
+   type(scf_result) :: ref
+   type(scf_options) :: opts
+   logical :: failed
+   opts=self%options
+   opts%uhf=mol%uhf
+   opts%accuracy=accuracy
+   call run_gxtb_scf(env,mol%at,mol%xyz,mol%chrg,opts,ref,profile=self%profile)
+   call env%check(failed)
+   if (failed) return
+   if (.not.allocated(self%seed)) allocate(self%seed)
+   call self%seed%commit(env,mol%at,mol%xyz,mol%chrg,opts,ref)
 end subroutine
 
 !> Energy in Eh, Cartesian derivative in Eh/bohr. The host restart object
@@ -89,7 +112,7 @@ subroutine singlepoint(self,env,mol,chk,printlevel,restart,energy,gradient,sigma
    self%options%accuracy=self%accuracy
    self%options%uhf=mol%uhf
    if (associated(self%profile)) call profile_count(self%profile,'gradient_calls',1)
-   call run_gxtb_gradient(env,mol%at,mol%xyz,mol%chrg,self%options,state,grad,profile=self%profile)
+   call run_gxtb_gradient(env,mol%at,mol%xyz,mol%chrg,self%options,state,grad,profile=self%profile,seed=self%seed)
    self%iterations=state%iterations
    call env%check(failed)
    if (failed) return
