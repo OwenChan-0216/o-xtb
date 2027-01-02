@@ -1,0 +1,71 @@
+--- a/src/gxtb/scf.f90
++++ b/src/gxtb/scf.f90
+@@ -8,8 +8,10 @@
+    use xtb_gxtb_projection, only : project_gxtb_density
+    use ieee_arithmetic, only : ieee_is_finite
+    use xtb_mctc_accuracy, only : wp
+-   use xtb_mctc_blas, only : mctc_gemm
+-   use xtb_mctc_lapack, only : lapack_sygv,lapack_getrf,lapack_getrs
++   use xtb_mctc_blas, only : mctc_gemm,mctc_trsm
++   use xtb_mctc_lapack, only : lapack_syev,lapack_syevd,lapack_getrf,lapack_getrs
++   use xtb_mctc_lapack_trf, only : mctc_potrf
++   use xtb_mctc_lapack_gst, only : lapack_sygst
+    use xtb_type_environment, only : TEnvironment
+    use xtb_gxtb_fixed, only : fixed_geometry,gradient_workspace,prepare_fixed,release_fixed,initial_fock,evaluate_fixed, &
+       & matches_fixed_geometry,neutral_electrons
+@@ -163,22 +165,24 @@
+    end do
+ end subroutine
+
+-subroutine diagonalize(env,s,f,nel,kt,factor,eps,c,occ,density,ts,occupation_tol,profile)
++subroutine diagonalize(env,s,f,nel,kt,factor,eps,c,occ,density,ts,occupation_tol,profile,chol_factor)
+    type(TEnvironment), intent(inout) :: env
+    real(wp), intent(in) :: s(:,:),f(:,:),nel,kt,factor,occupation_tol
+    real(wp), intent(out) :: eps(:),c(:,:),occ(:),density(:,:),ts
+    type(profile_context), optional, target, intent(inout) :: profile
++   real(wp), intent(in) :: chol_factor(:,:)
+    type(profile_scope) :: scope
+    real(wp), allocatable :: tmp(:,:),work(:)
+    integer :: n,info,i
+    logical :: failed
+    n=size(eps)
+    allocate(tmp(n,n),work(64*n))
+-   tmp=s
+    c=f
+    call profile_start(profile,scope,'scf.eigensolve')
+-   call lapack_sygv(1,'V','L',n,c,n,tmp,n,eps,work,size(work),info)
++   call lapack_sygst(1,'L',n,c,n,chol_factor,n,info)
++   if (info==0) call lapack_syev('V','L',n,c,n,eps,work,size(work),info)
+    call profile_stop(scope)
++   if (info==0) call mctc_trsm(chol_factor,c,side='l',uplo='l',transa='t',diag='n')
+    if (info/=0.or..not.all(ieee_is_finite(eps))) then
+       call env%error('g-xTB generalized eigensolve failed; check overlap','run_gxtb_scf')
+       return
+@@ -213,6 +217,7 @@
+    type(gxtb_snapshot), optional, intent(in) :: seed
+    type(profile_scope) :: scope,part
+    type(fixed_geometry) :: state
++   real(wp), allocatable :: chol_factor(:,:)
+    type(mixer) :: hist
+    type(fixed_parts) :: parts
+    real(wp), allocatable :: f0(:,:),raw(:,:,:),p(:,:),m(:,:)
+@@ -252,6 +257,10 @@
+    end if
+    call profile_stop(part)
+    call profile_stop(scope)
++   call env%check(failed)
++   if (failed) return
++   chol_factor=res%overlap
++   call mctc_potrf(env,chol_factor,'L')
+    call env%check(failed)
+    if (failed) return
+    nel=neutral-charge
+@@ -324,7 +333,7 @@
+       do s=1,ns
+          call profile_start(profile,part,'scf.diagonalize')
+          call diagonalize(env,res%overlap,res%mixed(:,:,s),target(s),kt,factor,res%eps(:,s),res%coeff(:,:,s), &
+-            & res%occupations(:,s,it),res%density(:,:,s),ts,opts%occupation_tol,profile)
++            & res%occupations(:,s,it),res%density(:,:,s),ts,opts%occupation_tol,profile,chol_factor)
+          call profile_stop(part)
+          call env%check(failed)
+          if (failed) return

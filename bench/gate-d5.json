@@ -1,0 +1,9 @@
+{
+  "objective": "D5: same-root cold g-xTB gradients with unchanged spin, temperature and SCF thresholds",
+  "targets": ["adduct-gxtb-grad", "taxol-gxtb-grad"],
+  "risk": "complex",
+  "minimum_pct": 10,
+  "memory_limit_pct": 5,
+  "runs": 7,
+  "warmup": 1
+}

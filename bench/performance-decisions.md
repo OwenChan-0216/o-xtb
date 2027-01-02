@@ -23,8 +23,9 @@ controls even if they are not performance targets.
 
 [D4 projected seeds](d4-restart.md) passed snapshot, A→B→A and reverse-order
 checks. Retain cold SCF by default: serial numerical vibration `pin` is an
-explicit experiment, not a demonstrated speedup. Defer D5 solver
-changes until stable-root profiles justify them. D6 shared kernels need two
+explicit experiment, not a demonstrated speedup. [D5](d5-scf.md) retains
+SYGV and Fock DIIS: none of seven challengers met both the science and
+end-to-end performance criteria on both sizes. D6 shared kernels need two
 backends with demonstrably identical contracts. Do not combine parent and child
 inclusive phase percentages. The [worker study](resource-study.md) concerns
 existing numerical Hessians, not D7. Its sampled tree RSS counts shared pages

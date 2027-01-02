@@ -1,0 +1,11 @@
+--- a/src/gxtb/scf.f90
++++ b/src/gxtb/scf.f90
+@@ -82,7 +82,7 @@
+       if (hist%enabled) mixed=raw
+       return
+    end if
+-   depth=min(opts%history,opts%max_iter)
++   depth=min(4,opts%history,opts%max_iter)
+    if (.not.allocated(hist%f)) then
+       n=size(raw,1)
+       ns=size(raw,3)

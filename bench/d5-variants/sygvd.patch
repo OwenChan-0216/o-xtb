@@ -1,0 +1,29 @@
+--- a/src/gxtb/scf.f90
++++ b/src/gxtb/scf.f90
+@@ -9,7 +9,7 @@
+    use ieee_arithmetic, only : ieee_is_finite
+    use xtb_mctc_accuracy, only : wp
+    use xtb_mctc_blas, only : mctc_gemm
+-   use xtb_mctc_lapack, only : lapack_sygv,lapack_getrf,lapack_getrs
++   use xtb_mctc_lapack, only : lapack_sygvd,lapack_getrf,lapack_getrs
+    use xtb_type_environment, only : TEnvironment
+    use xtb_gxtb_fixed, only : fixed_geometry,gradient_workspace,prepare_fixed,release_fixed,initial_fock,evaluate_fixed, &
+       & matches_fixed_geometry,neutral_electrons
+@@ -170,14 +170,15 @@
+    type(profile_context), optional, target, intent(inout) :: profile
+    type(profile_scope) :: scope
+    real(wp), allocatable :: tmp(:,:),work(:)
++   integer, allocatable :: iwork(:)
+    integer :: n,info,i
+    logical :: failed
+    n=size(eps)
+-   allocate(tmp(n,n),work(64*n))
++   allocate(tmp(n,n),work(max(1,1+6*n+2*n*n)),iwork(max(1,3+5*n)))
+    tmp=s
+    c=f
+    call profile_start(profile,scope,'scf.eigensolve')
+-   call lapack_sygv(1,'V','L',n,c,n,tmp,n,eps,work,size(work),info)
++   call lapack_sygvd(1,'V','L',n,c,n,tmp,n,eps,work,size(work),iwork,size(iwork),info)
+    call profile_stop(scope)
+    if (info/=0.or..not.all(ieee_is_finite(eps))) then
+       call env%error('g-xTB generalized eigensolve failed; check overlap','run_gxtb_scf')

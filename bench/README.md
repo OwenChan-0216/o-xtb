@@ -71,6 +71,9 @@ work=$(mktemp -d)
 and a nonnegative unpaired-electron count. Use a fresh directory per run.
 For the 12- and 24-atom cold gradient comparison, see the
 [D3 workspace study](d3-workspace.md) and `gate-d3.json`.
+For electronic seeds see [D4](d4-restart.md). The [D5 SCF study](d5-scf.md)
+provides an offline eigenpair and spin-density probe, seven independently
+applicable experimental patches, and a 33/113-atom gradient gate.
 
 Sources: `gradient`, `numerical`, `response`, `analytic`. Fixed benchmark
 settings: cold start, 0 K, accuracy 1e-7, displacement 0.005 bohr where

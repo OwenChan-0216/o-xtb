@@ -1,0 +1,147 @@
+--- a/src/gxtb/scf.f90
++++ b/src/gxtb/scf.f90
+@@ -23,9 +23,8 @@
+
+    !> Full (both triangles, all spin channels together) Fock DIIS history.
+    type :: mixer
+-      logical :: enabled=.false.
+       integer :: count=0
+-      real(wp), allocatable :: f(:,:,:,:),r(:,:,:,:),gram(:,:)
++      real(wp), allocatable :: x(:,:,:,:),r(:,:,:,:)
+    end type
+ contains
+
+@@ -59,6 +58,9 @@
+    ok=.true.
+ end subroutine
+
++!> Johnson modified-Broyden Fock update. Residual differences are unit-normalized
++!> in the metric; omega0 regularizes the coefficient system. A singular or
++!> nonfinite system falls back to the damped fixed-point step.
+ subroutine mix(hist,it,opts,raw,mixed,residual,fallbacks)
+    type(mixer), intent(inout) :: hist
+    integer, intent(in) :: it
+@@ -67,50 +69,80 @@
+    real(wp), intent(inout) :: mixed(:,:,:)
+    real(wp), intent(out) :: residual
+    integer, intent(inout) :: fallbacks
+-   integer :: i,k,n,ns,depth
+-   real(wp), allocatable :: delta(:,:,:),w(:)
++   integer, parameter :: depth=8
++   real(wp), parameter :: alpha=0.2_wp,omega0=0.01_wp
++   integer :: i,j,k,n,info
++   real(wp), allocatable :: current(:,:,:),delta(:,:,:),dx(:,:,:,:),dr(:,:,:,:),gram(:,:),rhs(:,:),work(:,:),w(:)
++   real(wp) :: scale
+    logical :: ok
+    if (it==1) then
+       mixed=raw
+       residual=0.0_wp
+       return
+    end if
+-   delta=raw-mixed
++   current=mixed
++   delta=raw-current
+    residual=norm2(delta)/sqrt(real(size(delta),wp))
+-   if (.not.hist%enabled) mixed=mixed+opts%damping*delta
+-   if (it<3) then
+-      if (hist%enabled) mixed=raw
+-      return
+-   end if
+-   depth=min(opts%history,opts%max_iter)
+-   if (.not.allocated(hist%f)) then
++   if (.not.allocated(hist%x)) then
+       n=size(raw,1)
+-      ns=size(raw,3)
+-      allocate(hist%f(n,n,ns,depth),hist%r(n,n,ns,depth),hist%gram(depth,depth))
+-   end if
+-   if (hist%count==depth) then
+-      do i=1,depth-1
+-         hist%f(:,:,:,i)=hist%f(:,:,:,i+1)
+-         hist%r(:,:,:,i)=hist%r(:,:,:,i+1)
++      allocate(hist%x(n,n,size(raw,3),depth),hist%r(n,n,size(raw,3),depth))
++   end if
++   k=hist%count
++   if (k==depth) then
++      hist%x(:,:,:,:depth-1)=hist%x(:,:,:,2:depth)
++      hist%r(:,:,:,:depth-1)=hist%r(:,:,:,2:depth)
++      k=depth-1
++   end if
++   hist%x(:,:,:,k+1)=current
++   hist%r(:,:,:,k+1)=delta
++   hist%count=k+1
++   mixed=current+alpha*delta
++   ok=.true.
++   if (k>0) then
++      allocate(dx(size(raw,1),size(raw,2),size(raw,3),k),dr(size(raw,1),size(raw,2),size(raw,3),k))
++      do i=1,k
++         dx(:,:,:,i)=hist%x(:,:,:,i+1)-hist%x(:,:,:,i)
++         dr(:,:,:,i)=hist%r(:,:,:,i+1)-hist%r(:,:,:,i)
++         scale=norm2(dr(:,:,:,i))
++         if (scale>sqrt(tiny(scale))) then
++            dr(:,:,:,i)=dr(:,:,:,i)/scale
++            dx(:,:,:,i)=dx(:,:,:,i)/scale
++         else
++            ok=.false.
++         end if
+       end do
+-      hist%gram(:depth-1,:depth-1)=hist%gram(2:,2:)
+-   end if
+-   k=min(hist%count+1,depth)
+-   hist%count=k
+-   hist%f(:,:,:,k)=raw
+-   hist%r(:,:,:,k)=delta
+-   do i=1,k
+-      hist%gram(i,k)=sum(delta*hist%r(:,:,:,i))
+-      hist%gram(k,i)=hist%gram(i,k)
+-   end do
+-   if (.not.hist%enabled) return
+-   allocate(w(k))
+-   call diis_weights(hist%gram(:k,:k),w,ok)
+-   if (.not.ok) fallbacks=fallbacks+1
+-   mixed=0.0_wp
+-   do i=1,k
+-      mixed=mixed+w(i)*hist%f(:,:,:,i)
+-   end do
++      if (ok) then
++         allocate(gram(k,k),rhs(k,1),work(k,k),w(k))
++         do j=1,k
++            rhs(j,1)=sum(dr(:,:,:,j)*delta)
++            do i=1,k
++               gram(i,j)=sum(dr(:,:,:,i)*dr(:,:,:,j))
++            end do
++         end do
++         do i=1,k
++            gram(i,i)=gram(i,i)+omega0**2
++         end do
++         work=gram
++         block
++            integer, allocatable :: piv(:)
++            allocate(piv(k))
++            call lapack_getrf(k,k,work,k,piv,info)
++            if (info==0) call lapack_getrs('N',k,1,work,k,piv,rhs,k,info)
++         end block
++         if (info/=0.or..not.all(ieee_is_finite(rhs))) then
++            ok=.false.
++         else
++            w=rhs(:,1)
++            do i=1,k
++               mixed=mixed-w(i)*(dx(:,:,:,i)+alpha*dr(:,:,:,i))
++            end do
++         end if
++      end if
++   end if
++   if (.not.ok) then
++      fallbacks=fallbacks+1
++      mixed=current+alpha*delta
++   end if
+ end subroutine
+
+ ! The reference has fractional zero-K electron counts. At finite temperature
+@@ -363,7 +395,6 @@
+          call profile_stop(scope)
+          return
+       end if
+-      hist%enabled=hist%enabled.or.it>=3.or.abs(de)<1.e-12_wp
+       call profile_start(profile,part,'scf.assemble_fock')
+       call assemble_parts(state,parts,raw)
+       call profile_stop(part)
